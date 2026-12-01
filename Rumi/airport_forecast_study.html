@@ -2201,7 +2201,8 @@ vertical-align: -.125em;
 <style>
 main {max-width: 56rem; margin: auto}
 .model-picker {border: 1px solid #aab7ba; padding: .7rem 1rem; border-radius: .3rem; margin: 1rem 0}
-.model-picker summary {cursor: pointer; font-weight: 600}
+details summary {cursor: pointer; font-weight: 600}
+.decision {margin: .6rem 0}
 .model-controls {display:flex; gap: .8rem; flex-wrap:wrap; margin: .8rem 0}
 .model-controls label {display:flex; flex-direction:column; font-size:.9em}
 .term-scroll {max-height:19rem; overflow:auto}
@@ -2212,7 +2213,7 @@ main {max-width: 56rem; margin: auto}
 body, main, #quarto-content {display:block !important; width:auto !important; max-width:none !important; margin:0 !important; font-size:10pt; line-height:1.25}
 h1 {font-size:21pt} h2 {font-size:14pt} h3 {font-size:12pt}
 section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
-.model-picker, .code-copy-button, .anchorjs-link {display:none}
+.model-picker, .decision, .code-copy-button, .anchorjs-link {display:none}
 #weather-by-forecast-lead, #training-and-forecast-error {break-before:page}
 }
 </style>
@@ -2246,7 +2247,7 @@ section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
 </header>
 
 
-<p>A forecast issued after observations close on July 15 gives temperatures for July 16, 17, 18, 19 and 20. At each of 15 target airports, we fit a separate regression for each of those five <strong>leads</strong> and each temperature type (minimum, mean and maximum). That gives <strong>225 regressions</strong>. Every forecast uses observations available by the issue date and has its own fitted coefficients.</p>
+<p>A forecast issued after observations close on July 15 gives temperatures for July 16, 17, 18, 19 and 20. At each of 15 target airports, we fit a separate regression for each of those five <strong>leads</strong> and each temperature type (minimum, mean and maximum). That gives <strong>225 regressions</strong>. All five days are predicted directly from observations available on July 15.</p>
 <section id="inputs-shared-by-every-regression" class="level2">
 <h2 class="anchored" data-anchor-id="inputs-shared-by-every-regression">Inputs shared by every regression</h2>
 <p>A <strong>temperature departure</strong> is the observed temperature minus the usual temperature for that airport, temperature type and calendar date. For example, a maximum of 85 °F on a date with a fitted normal maximum of 79 °F gives a departure of +6 °F. The normal is a smooth annual curve fitted to training observations using two pairs of sine and cosine terms.</p>
@@ -2283,6 +2284,59 @@ section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
 </table>
 <p>These are <strong>30 local predictors</strong> in each regression. For Detroit’s July 20 maximum, for example, the model uses each July 1–15 maximum departure separately, plus July 11–15 minimum departures, mean departures and mean pressures.</p>
 <p><strong>Every lead also uses four predictors from each of the other 97 airports.</strong> These are the issue-day mean temperature departure, issue-day mean sea-level pressure, and the one-day change in each. A change compares the same airport today and yesterday. For a July 15 issue date, that means July 15 minus July 14. These nationwide series are scaled using training data. Together, the 30 local and 388 external predictors provide <strong>418 candidate inputs</strong> before adding the lead-specific weather and calendar terms.</p>
+<section id="why-does-the-seasonal-forecast-change-with-lead" class="level3">
+<h3 class="anchored" data-anchor-id="why-does-the-seasonal-forecast-change-with-lead">Why does the seasonal forecast change with lead?</h3>
+<p>At one and two days, the model learns the effects of the forecast date and the weather together and predicts °F directly. At three to five days, it first fixes the airport’s seasonal normal, predicts a departure, then adds the two. An 80 °F normal and a predicted +3 °F departure give an 83 °F forecast.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Days ahead</th>
+<th>Direct °F forecast, daily CV MSE</th>
+<th>Departure + normal, daily CV MSE</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td><strong>15.01</strong></td>
+<td>15.69</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td><strong>28.70</strong></td>
+<td>29.41</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>42.20</td>
+<td><strong>40.76</strong></td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>49.05</td>
+<td><strong>48.18</strong></td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>52.84</td>
+<td><strong>51.68</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Each pair used the same dates, weather inputs and penalty setting. Both fits received 15 local target-temperature departures at leads 1–2 and 15 raw readings in the leads 3–5 comparison. The final model uses departures as inputs at every lead. For each lead, the method in bold had lower error in all ten held-out years when pooling minimum, mean and maximum forecasts.</p>
+<details class="decision">
+<summary>
+How strong is the seasonal result, and why use 15 days?
+</summary>
+<p>At one and two days, the mean annual MSE gains from direct prediction were 0.688 and 0.714 °F². Both exceeded the study thresholds of 0.619 and 0.214. Across the six short-lead temperature outcomes, only the one-day minimum fell within its threshold.</p>
+<p>In an earlier local-temperature study, two pairs gave MSE 46.93, three gave 46.99 and omitting the seasonal curve gave 53.90. These scores came from a separate monthly experiment. In the daily model, 14 and 15 target-temperature departures both gave MSE 36.8122. We kept 15 to use the full observation window. Extending the other two temperatures, mean pressure and additional local weather together to 15 days raised MSE from 36.812 to 36.862.</p>
+</details>
+</section>
 </section>
 <section id="weather-by-forecast-lead" class="level2">
 <h2 class="anchored" data-anchor-id="weather-by-forecast-lead">Weather by forecast lead</h2>
@@ -2349,6 +2403,13 @@ section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
 <li><strong>Sky (4)</strong> includes maximum, mean and minimum visibility and daily cloud cover.</li>
 <li><strong>Precipitation and events (10)</strong> includes precipitation amount, a precipitation indicator, a flag for whether the station has reported trace precipitation so far that calendar year, and seven indicators covering no event, rain, snow, fog, thunderstorm, hail and tornado.</li>
 </ul>
+<details class="decision">
+<summary>
+How were the station ranges and weather fields chosen?
+</summary>
+<p>Great-circle distance determines which airports supply extra weather. Within the chosen range, each station gets its own coefficients with the same penalty rule. In the spatial search, limiting the extra weather to 1,500 km and 3,000 km lowered MSE by 0.250 and 0.061 at leads one and two compared with using all 97 stations. At leads three to five, individual nationwide inputs scored best. Their gains over nationwide averages were 0.623, 0.347 and 0.134 °F². The five-day difference fell within two standard errors.</p>
+<p>Weather fields were tested in groups. Keeping remote day-to-day changes helped at both short leads. At five days, keeping visibility and cloud cover reduced MSE by 0.073, a small improvement within two standard errors. An earlier pressure-gradient check found little additional predictive value. These comparisons measure forecast accuracy for the group of predictors.</p>
+</details>
 <section id="how-the-inputs-become-a-forecast" class="level3">
 <h3 class="anchored" data-anchor-id="how-the-inputs-become-a-forecast">How the inputs become a forecast</h3>
 <p>Let <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math> contain the weather inputs for one airport, target and lead, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math> be its intercept, and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>x</mi><mi>⊤</mi></msup><mi>β</mi></mrow><annotation encoding="application/x-tex">x^\top\beta</annotation></semantics></math> its weighted sum of weather inputs. The two equations account for seasonality in different ways.</p>
@@ -2388,13 +2449,27 @@ section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
 </tr>
 </tbody>
 </table>
-<p>At <strong>one and two days</strong>, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ϕ</mi><annotation encoding="application/x-tex">\phi</annotation></semantics></math> contains four forecast-date calendar terms (annual and semiannual sine and cosine). Their coefficients <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math> are fitted without a penalty. At <strong>three to five days</strong>, the regression predicts a departure and adds the seasonal normal <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>s</mi><annotation encoding="application/x-tex">s</annotation></semantics></math> for the airport, temperature type and forecast date. If the three long-lead predictions cross, the ordering adjustment restores minimum ≤ mean ≤ maximum.</p>
+<p>At <strong>one and two days</strong>, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ϕ</mi><annotation encoding="application/x-tex">\phi</annotation></semantics></math> contains four forecast-date calendar terms (annual and semiannual sine and cosine). Their coefficients <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math> are fitted without a penalty. At <strong>three to five days</strong>, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>s</mi><annotation encoding="application/x-tex">s</annotation></semantics></math> is the seasonal normal for the airport, temperature type and forecast date. Every lead has its own mean-temperature regression. At leads 3–5 only, the adjustment minimizes the sum of squared changes needed to restore order. For example, a (min, mean, max) forecast of (70, 68, 76) becomes (69, 69, 76) °F. If a crossing persists after averaging a pair, all three take their common average.</p>
 <p>Lasso and elastic net shrink weather coefficients and can set them to zero. The elastic net uses equal mixing weights for its Lasso and ridge components. Each airport fits its own weights with the listed λ. For example, a five-day maximum forecast starts with <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>418</mn><mo>+</mo><mn>17</mn><mo>+</mo><mn>97</mn><mo>×</mo><mn>34</mn><mo>=</mo><mn>3</mn><mo>,</mo><mn>733</mn></mrow><annotation encoding="application/x-tex">418+17+97\times34=3{,}733</annotation></semantics></math> candidate terms. Only terms with a nonzero fitted coefficient contribute.</p>
+<details class="decision">
+<summary>
+How were the regression and penalty chosen?
+</summary>
+<p>The spatial search used 14 days of target-temperature history. For each candidate, we chose the strongest λ whose mean annual loss relative to the best pooled λ was within two standard errors. We then took the candidate with the lowest pooled daily MSE at each lead. Elastic net narrowly led Lasso on the same short-lead inputs. The two-day advantage was within two standard errors. Nationwide Lasso led the longer-lead candidates.</p>
+<p>A temperature-specific choice had to improve on the shared choice by more than two standard errors both in the full comparison and when each year was left out of selection. The same design also had to win in at least eight of ten selections. Only the one-day mean qualified, with a smaller λ. In a later check, refitting ordinary least squares on the selected variables increased overall daily CV MSE from 36.81 to 39.27. The forecasts use the penalized coefficients.</p>
+</details>
 </section>
 </section>
 <section id="training-and-forecast-error" class="level2">
 <h2 class="anchored" data-anchor-id="training-and-forecast-error">Training and forecast error</h2>
-<p>The fitted model uses the team’s cleaned 2005–2014 daily data from 98 US airports. One training row is one eligible issue date at the target airport. The 97 other airports add columns to that same row. Seasonal curves, scaling and replacements for missing predictor values are estimated using the training data. One- and two-day fits require a complete local window under the model’s eligibility rules and all three observed target temperatures. Longer-lead fits can use each target’s available observations.</p>
+<p>The fitted model uses the team’s cleaned 2005–2014 daily data from 98 US airports. Each eligible issue date supplies one training row per target airport. The 97 other airports add columns to that row. Seasonal curves, scaling and missing-value replacements are estimated on training data. Short-lead fits require complete local inputs and three observed target temperatures. Longer-lead fits use each target’s available observations.</p>
+<details class="decision">
+<summary>
+Which dates and missing observations count?
+</summary>
+<p>The issue date advances one day at a time. The full input and forecast window must lie within a calendar year. The short-lead eligibility check requires all three local temperatures for all 15 input days, the required recent local weather observations, and at least one observation of each checked field during days 2–14 before issue. Forecasts at every lead are scored on the same eligibility rule with all three outcomes observed.</p>
+<p>Missing predictor entries are filled with the corresponding training-column median (zero for an entirely missing column). National temperature and pressure series are filled and scaled before their changes are computed. During fitting, each response is centered and scaled separately. Prediction returns °F.</p>
+</details>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 16%">
@@ -2561,7 +2636,7 @@ section.level2, table {break-inside:auto} tr, pre, h2+p {break-inside:avoid}
 </tr>
 </tbody>
 </table>
-<p><strong>MSE</strong> is the average squared forecast error in °F². The pooled daily MSE is <strong>36.81221 °F²</strong> across <strong>777,318</strong> forecasts, equivalent to an RMSE of <strong>6.067 °F</strong>. Restricting to forecasts issued on the 15th of each month gives an MSE of <strong>35.42913 °F²</strong> across 26,955 forecasts. These are development CV scores.</p>
+<p><strong>MSE</strong> is the average squared forecast error in °F². The pooled daily MSE is <strong>36.81221 °F²</strong> across <strong>777,318</strong> forecasts, equivalent to an RMSE of <strong>6.067 °F</strong>. These are development scores from the same years used for model selection. In paired checks, we compute an MSE difference for each year. A mean gain greater than twice its standard error is evidence for a change under the study rule.</p>
 <section id="run-the-fitted-model-in-r" class="level3">
 <h3 class="anchored" data-anchor-id="run-the-fitted-model-in-r">Run the fitted model in R</h3>
 <p>Open R in the directory containing the model files. The stored observations end on December 31, 2014. This example returns Detroit’s five mean-temperature forecasts for January 1–5, 2015.</p>
