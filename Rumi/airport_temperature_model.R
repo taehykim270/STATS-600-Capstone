@@ -156,7 +156,7 @@ aw_lag <- function(x, k) {
   x[ifelse(i > 0, i, NA_integer_), , drop = FALSE]
 }
 
-aw_panel <- function(data, stations) {
+aw_panel <- function(data, stations, cover_dates = NULL) {
   required <- unique(c("date", "airport", paste0(aw_types, ".TemperatureF"), "WindDirDegrees",
                        "Mean.Sea.Level.PressureIn", setdiff(unlist(aw_fields), c("trace_seen","wind_sin","wind_cos"))))
   missing <- setdiff(required, names(data))
@@ -168,7 +168,8 @@ aw_panel <- function(data, stations) {
   }
   data <- data[data$airport %in% stations, , drop = FALSE]
   if (!nrow(data)) stop("No observations from the station network.")
-  dates <- seq(min(data$date), max(data$date), by = "day")
+  date_range <- range(c(data$date, cover_dates))
+  dates <- seq(date_range[1], date_range[2], by = "day")
   ij <- cbind(match(data$date, dates), match(data$airport, stations))
   data$wind_sin <- sin(data$WindDirDegrees * pi / 180)
   data$wind_cos <- cos(data$WindDirDegrees * pi / 180)
@@ -177,13 +178,16 @@ aw_panel <- function(data, stations) {
   group <- interaction(data$airport, format(data$date, "%Y"), drop = TRUE)
   data$trace_seen <- numeric(nrow(data))
   data$trace_seen[ix] <- ave(trace[ix], group[ix], FUN = cummax)
+  # An airport-date placeholder with no measurements is equivalent to an absent row.
+  measured <- rowSums(!is.na(data[setdiff(required, c("date", "airport"))])) > 0L
+  data$trace_seen[!measured] <- NA_real_
   columns <- unique(c(paste0(aw_types, ".TemperatureF"), "Mean.Sea.Level.PressureIn", unlist(aw_fields)))
   mat <- lapply(setNames(columns, columns), function(name) {
     m <- matrix(NA_real_, length(dates), length(stations), dimnames = list(NULL, stations))
     m[ij] <- as.numeric(data[[name]])
     m
   })
-  list(dates = dates, observed = dates %in% data$date, stations = stations, mat = mat)
+  list(dates = dates, observed = dates %in% data$date[measured], stations = stations, mat = mat)
 }
 
 aw_medians <- function(x) {
@@ -232,7 +236,12 @@ aw_base <- function(p, e, a) {
   t <- e$national_temp[, others, drop = FALSE]
   b <- e$national_pressure[, others, drop = FALSE]
   local <- cbind(sapply(e$anomaly, function(m) m[, a]), e$pressure[, a])
-  cbind(do.call(cbind, lapply(0:4, function(k) aw_lag(local, k))), t, t - aw_lag(t, 1),
+  recent <- lapply(0:4, function(k) {
+    m <- aw_lag(local, k)
+    colnames(m) <- paste("local", c(aw_types, "pressure"), k, sep = ".")
+    m
+  })
+  cbind(do.call(cbind, recent), t, t - aw_lag(t, 1),
         b, b - aw_lag(b, 1))
 }
 
@@ -278,10 +287,15 @@ aw_extra <- function(p, a, r) {
 
 aw_design <- function(p, e, a, j, r, base, extra) {
   older <- do.call(cbind, lapply(5:13, function(k) aw_lag(e$anomaly[[j]][, a], k)))
+  colnames(older) <- paste("local", aw_types[j], 5:13, sep = ".")
   x <- if (r$lead <= 2) cbind(base, older, extra) else cbind(base, extra, older)
   if (r$response == "raw") x <- cbind(aw_harmonics(p$dates + r$lead, TRUE), x)
   # Older saved fits used 14 days. Appending the fifteenth day preserves their column indices.
-  if (isTRUE(r$local_history_days == 15L)) x <- cbind(x, aw_lag(e$anomaly[[j]][, a], 14L))
+  if (isTRUE(r$local_history_days == 15L)) {
+    oldest <- aw_lag(e$anomaly[[j]][, a], 14L)
+    colnames(oldest) <- paste("local", aw_types[j], 14L, sep = ".")
+    x <- cbind(x, oldest)
+  }
   x
 }
 
@@ -425,13 +439,51 @@ fit_airport_weather <- function(weather_clean, training_end = max(as.Date(weathe
   model
 }
 
-aw_predict_panel <- function(model, p, ix) {
+# Interpolation is local to one station, temperature type and forecast origin.
+# External stations retain their fitted missing-value rules.
+aw_temperature_fills <- function(p, e, airport, origins, mode) {
+  if (mode == "median") return(NULL)
+  days <- outer(origins, 0:14, "-")
+  calendar_gap <- matrix(!p$observed[days], nrow = length(origins))
+  if (mode == "calendar" && !any(calendar_gap)) return(NULL)
+  pieces <- vector("list", length(aw_types))
+  for (j in seq_along(aw_types)) {
+    raw <- matrix(e$temp[[j]][, airport][days], nrow = length(origins))
+    missing <- !is.finite(raw)
+    if (mode == "calendar") missing <- missing & calendar_gap
+    if (!any(missing)) next
+    normal <- drop(aw_harmonics(p$dates) %*% e$state$normals[[j]][, airport])
+    replacement <- matrix(NA_real_, nrow(raw), ncol(raw),
+                          dimnames = list(NULL, paste("local", aw_types[j], 0:14, sep = ".")))
+    for (i in which(rowSums(missing) > 0)) {
+      eligible <- missing[i, ]
+      if (mode == "short_gaps") {
+        runs <- rle(eligible)
+        # Leave longer runs for the fitted median of each model input.
+        eligible <- rep(runs$values & runs$lengths <= 2L, runs$lengths)
+      }
+      gaps <- which(eligible)
+      if (!length(gaps)) next
+      known <- which(is.finite(raw[i, ]))
+      normal_at_gap <- normal[days[i, gaps]]
+      filled <- if (length(known) >= 2L) {
+        approx(known, raw[i, known], xout = gaps, rule = 2)$y
+      } else if (length(known) == 1L) raw[i, known] else normal_at_gap
+      replacement[i, gaps] <- filled - normal_at_gap
+    }
+    pieces[[j]] <- replacement
+  }
+  do.call(cbind, pieces)
+}
+
+aw_predict_panel <- function(model, p, ix, local_temperature_fill = "short_gaps") {
   e <- aw_environment(p, state = model$state)
   if (!is.null(model$reference_state)) e$reference <- aw_reference(p, integer(), model$reference_state)
   arms <- split(model$recipes, model$recipes$arm)
   out <- list()
   for (a in names(model$fits)) {
     base <- aw_base(p, e, a)
+    local_fills <- aw_temperature_fills(p, e, a, ix, local_temperature_fill)
     for (id in names(arms)) {
       r <- arms[[id]]
       h <- r$lead[1]
@@ -443,6 +495,13 @@ aw_predict_panel <- function(model, p, ix) {
         design <- if (r$engine[1] == "regional") aw_design(p, e, a, j, r[1, ], base, extra) else
           aw_reference_design(p, e, a, j, h, r$engine[1] == "matched_reference")$x
         x <- design[ix, fit$columns, drop = FALSE]
+        if (!is.null(local_fills) && r$engine[1] == "regional") {
+          cols <- intersect(colnames(local_fills), colnames(x))
+          for (col in cols) {
+            take <- is.finite(local_fills[, col]) & !is.finite(x[, col])
+            x[take, col] <- local_fills[take, col]
+          }
+        }
         pred[, j] <- fit$intercept + drop(aw_fill(x, fit$medians) %*% fit$beta)
         if (r$response[1] == "anomaly") {
           pred[, j] <- pred[, j] + drop(aw_harmonics(p$dates[ix] + h) %*% model$state$normals[[j]][, a])
@@ -464,27 +523,32 @@ aw_predict_panel <- function(model, p, ix) {
   ans[order(ans$origin, ans$airport, ans$lead, match(ans$target, aw_types)), , drop = FALSE]
 }
 
-predict.airport_weather_fit <- function(object, newdata = NULL, issue_dates = NULL, ...) {
+# Within each 15-day window, interpolate gaps of 1–2 days, using the nearest
+# observation at an edge. For runs of 3+ days, use the fitted predictor medians.
+predict.airport_weather_fit <- function(object, newdata = NULL, issue_dates = NULL, ...,
+                                        local_temperature_fill = c("short_gaps", "median", "interpolate", "calendar")) {
+  local_temperature_fill <- match.arg(local_temperature_fill)
   history <- object$history
   if (!is.null(newdata)) {
+    if (!all(c("date", "airport") %in% names(newdata))) stop("New observations require date and airport columns.")
     newdata$date <- as.Date(newdata$date)
+    if (anyNA(newdata$date) || anyNA(newdata$airport)) stop("New observations require nonmissing dates and airports.")
     if (anyDuplicated(newdata[c("airport","date")])) stop("Duplicate airport-date keys in newdata.")
-    required <- intersect(names(history), names(newdata))
     keys <- function(x) paste(x$airport, x$date)
-    history <- rbind(history[!keys(history) %in% keys(newdata), required, drop = FALSE],
-                     newdata[, required, drop = FALSE])
+    known <- match(keys(newdata), keys(history))
+    for (name in setdiff(names(history), names(newdata))) newdata[[name]] <- history[[name]][known]
+    history <- rbind(history[!keys(history) %in% keys(newdata), , drop = FALSE],
+                     newdata[, names(history), drop = FALSE])
   }
   if (is.null(issue_dates)) issue_dates <- max(history$date)
-  issue_dates <- sort(unique(as.Date(issue_dates)))
+  issue_dates <- sort(unique(as.Date(issue_dates)), na.last = TRUE)
   if (!length(issue_dates) || anyNA(issue_dates) || any(issue_dates < object$training_end)) {
     stop("Use forecast origins on or after the end of training.")
   }
-  p <- aw_panel(history[history$date <= max(issue_dates), , drop = FALSE], object$stations)
+  p <- aw_panel(history[history$date <= max(issue_dates), , drop = FALSE], object$stations,
+                c(min(issue_dates)-14L, max(issue_dates)))
   i <- match(issue_dates, p$dates)
-  if (anyNA(i) || any(i < 15) || any(!vapply(i, function(k) all(p$observed[(k-14):k]), logical(1)))) {
-    stop("Supply observations on the issue date and the preceding fourteen calendar days.")
-  }
-  aw_predict_panel(object, p, i)
+  aw_predict_panel(object, p, i, local_temperature_fill)
 }
 
 # The reference family uses 15 raw target lags, two other local temperature types,
