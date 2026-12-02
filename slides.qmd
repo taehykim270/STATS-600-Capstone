@@ -56,6 +56,15 @@ mse5    <- \(m, col = "mse") fmt(score5[[col]][score5$method == m], 1)
 mse5l   <- \(m, h) fmt(lead5$mse[lead5$method == m & lead5$lead == h], 1)
 cmp5    <- compare(s5$cells, "Step 4 model", s5$best_method)
 lam5    <- \(m) signif(s5$lambda_grid[s5$chosen[[m]]], 2)
+s6      <- readRDS(file.path(results_dir, "step6.rds"))
+s6o     <- readRDS(file.path(results_dir, "step6_older.rds"))
+scheme6 <- \(sch) {
+  cells <- if (sch == "LOYO") filter(s5$cells, method %in% c("Step 4 model", s5$best_method)) else s6$scheme_cells[[sch]]
+  sc <- score(cells); r <- compare(cells, "Step 4 model", s5$best_method)
+  list(s4 = fmt(sc$mse[sc$method == "Step 4 model"], 1), en = fmt(sc$mse[sc$method == s5$best_method], 1),
+       gain = fmt(r$gain), se = fmt(r$se), years = paste(r$years_improved, "/", length(unique(cells$year))))
+}
+sch_l <- scheme6("LOYO"); sch_f <- scheme6("Forward"); sch_b <- scheme6("Backward")
 ```
 
 # Data and cleaning
@@ -489,3 +498,27 @@ $$
 -   **All three penalized models beat the Step 4 model;** elastic net is best by a little. Gain over Step 4: **`r fmt(cmp5$gain)` ± `r fmt(cmp5$se)`**, better in `r cmp5$years_improved` of 10 years.
 -   **The gain is at leads 1-3:** separate slopes for each nearby airport carry the weather that's arriving. At lead 5, little is left to gain.
 -   **Next (Step 6):** checks on the final candidate, forward and backward in time.
+
+# Step 6: Final checks
+
+## Does the result hold forward and backward in time?
+
+So far every fold trained on all other years, earlier and later. The validation year is probably after 2014, so we also train in one direction only (30-day gap kept, $\lambda$ fixed at the Step 5 choice):
+
+| Scheme                       | Test years  | Step 4 | Elastic net | Gain ± SE    | Years better |
+|------------------------------|-------------|-------:|------------:|-------------:|-------------:|
+| Leave one year out              | 2005-2014   | `r sch_l$s4` | `r sch_l$en` | `r sch_l$gain` ± `r sch_l$se` | `r sch_l$years` |
+| Forward (earlier years only)    | 2010-2014   | `r sch_f$s4` | `r sch_f$en` | `r sch_f$gain` ± `r sch_f$se` | `r sch_f$years` |
+| Backward (later years only)     | 2005-2009   | `r sch_b$s4` | `r sch_b$en` | `r sch_b$gain` ± `r sch_b$se` | `r sch_b$years` |
+
+-   **Elastic net wins in every scheme, by a similar margin.** The ranking doesn't depend on the direction of time.
+-   The MSE levels differ mainly because the schemes test different years, and some years are harder than others.
+
+## Three ideas that didn't help
+
+1.  **Fix the order Min $\le$ Mean $\le$ Max.** Only `r s6$n_out_of_order` of `r big(s6$n_triplets)` forecast triplets are out of order. Fixing them changes nothing (gain about 0): tie.
+2.  **Forecast the Mean as (Max + Min) / 2,** since the daily Mean almost equals it. Gain `r fmt(s6$mean_check$gain)` ± `r fmt(s6$mean_check$se)`: tie, so we keep the direct forecast.
+3.  **Older days: 2 and 3 days before the start day,** at the target airport and at every other airport (`r s6o$older_n` inputs instead of `r s6o$current_n`). Worse: gain `r fmt(s6o$check$gain)` ± `r fmt(s6o$check$se)`, better in only `r s6o$check$years_improved` of 10 years. The start day and the day before carry the information.
+
+-   **The model after Step 6:** the Step 5 elastic net, refitted on all ten years.
+-   **Next (Step 7): refinements.** A different target (departure from normal), a richer set of weather inputs from other airports, and averaging two models.
