@@ -81,3 +81,52 @@ n_distinct(weather_clean$date) # 3652 days, no gaps
 ```{r}
 skim(weather_clean)
 ```
+
+# 1. Events
+
+**What it is.** The weather phenomena seen that day, joined with `-` (for example `Fog-Rain-Thunderstorm`). There are 34 different combinations, all built from 6 basic events: Rain, Snow, Fog, Thunderstorm, Hail, Tornado.
+
+**What we found.**
+
+- `""` (blank) and `NA` mean different things. Blank (about 58% of days) means *nothing was reported*. `NA` (1,095 days) means *we don't know*.
+- All the `NA`s come from two blocks: **TTN 2005-2006** (730 days) and **ORD 2009** (365 days).
+- During those blocks, precipitation was still recorded, and some of those days were wet (295 wet days and 93 trace days). So filling `NA` with "no event" would be wrong.
+
+**What we do.** We make 7 TRUE/FALSE columns: `ev_none` plus one column for each basic event (`ev_rain`, `ev_snow`, `ev_fog`, `ev_thunder`, `ev_hail`, `ev_tornado`). Then we drop `Events`. Nothing is lost, because the original string can be rebuilt from the 7 columns. `NA` days stay `NA` in all 7 columns.
+
+**Other options.**
+
+- *One dummy per combination (34 columns):* `Rain` and `Fog-Rain` would be treated as unrelated, and many combinations appear only a handful of times.
+- *Guess events from other columns (e.g. rain from precipitation):* possible for rain only. There's no basis for fog, thunder or hail, so we didn't do it.
+
+```{r}
+# All event combinations and how often they appear
+weather_clean |> count(Events, sort = TRUE)
+
+# Where are the NAs?
+weather_clean |>
+  filter(is.na(Events)) |>
+  count(airport, year = format(date, "%Y"))
+
+# Precipitation was still recorded during the NA blocks
+weather_clean |>
+  filter(is.na(Events)) |>
+  summarise(
+    wet_days   = sum(!(PrecipitationIn %in% c("0", "0.00", "T", "")) & !is.na(PrecipitationIn)),
+    trace_days = sum(PrecipitationIn == "T", na.rm = TRUE)
+  )
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(
+    ev_none    = Events == "",
+    ev_rain    = str_detect(Events, "Rain"),
+    ev_snow    = str_detect(Events, "Snow"),
+    ev_fog     = str_detect(Events, "Fog"),
+    ev_thunder = str_detect(Events, "Thunderstorm"),
+    ev_hail    = str_detect(Events, "Hail"),
+    ev_tornado = str_detect(Events, "Tornado")
+  ) |>
+  select(-Events)
+```
