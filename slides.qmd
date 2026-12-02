@@ -1,0 +1,32 @@
+---
+title: "Forecasting Airport Temperatures"
+subtitle: "The whole story, step by step"
+format:
+  beamer:
+    aspectratio: 169
+    fontsize: 10pt
+    navigation: horizontal
+    section-titles: true
+execute:
+  echo: false
+---
+
+# Data and cleaning
+
+## The data
+
+-   Daily weather from **Weather Underground** for **98 US airports**, 2005-01-01 to 2014-12-31 (3,652 days).
+-   **22 variables** per airport and day: temperature, dew point, humidity, pressure, visibility, wind, gust, precipitation, cloud cover, events.
+-   **Task:** for the **15 target airports**, forecast Max, Mean and Min temperature on days 16-20 of each month, using days 1-15. Scored by mean squared error.
+-   The other 83 airports are not targets, but their weather can still help: weather moves from place to place.
+
+## 98 airports, 15 targets
+
+![](figures/airports_map.pdf){width=92%}
+
+## Ground rules for cleaning
+
+1.  **A bad value becomes `NA`; rows are never deleted.** One wrong column shouldn't throw away the good values in the other columns on that day.
+2.  **If we can't tell which value is wrong, all related columns become `NA`.** Example: Min temperature above Mean. **If we can tell, only that value does.** Example: a pressure spike on the Max side only.
+3.  **Real extreme weather stays.** Hurricanes, record lows and floods are real, even when they look like outliers.
+4.  **No `na.omit()`.** Each analysis drops `NA`s only in the columns it uses.
