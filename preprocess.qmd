@@ -415,3 +415,59 @@ weather_clean <- weather_clean |>
   ) |>
   select(-temp_bad)
 ```
+
+# 4. Max/Mean/Min.DewPointF
+
+**What it is.** Daily max, mean and min dew point in °F. The original names don't match each other (`Max.Dew.PointF`, `MeanDew.PointF`, `Min.DewpointF`), so we rename them to `Max/Mean/Min.DewPointF`.
+
+**What we found.**
+
+- `NA` on 1,900 rows, always all three columns together. Most of them are the TTN and ORD gap periods.
+- Min ≤ Mean ≤ Max holds everywhere.
+- **Two impossible lows:** -135°F (UNV 2012-02-27) and -108°F (MCO 2010-01-09, in Florida). The next lowest value is around -38°F.
+- **Max dew point \> Max temperature.** This is physically impossible (dew point can't be higher than the air temperature). Small gaps of 1-2°F happen a lot and are probably just rounding or timing (Max temperature and Max dew point can come from different observations). **Gaps above 5°F (31 rows)** are treated as errors. Example: ABQ 2013-01-11, Max dew point 64 with Mean dew point 6 and Max temperature 42.
+- **Large daily swings (30°F+) are real.** They show up in places like ABQ, AMA and AUS, where dry-line passages are common, so we keep them.
+
+**Decision.** If Min \< -60°F, or Max dew point \> Max temperature + 5°F, set all three dew point columns to `NA` (33 rows). One bad hourly reading can also pull the Mean, so we treat the three together. **This has to run after the temperature cleaning**, because it uses `Max.TemperatureF`.
+
+**Other options.**
+
+- *Set only the Max to `NA` for the "\> temperature" cases:* the Mean and Min often look fine (e.g. HOU 2006-10-19). This is a reasonable choice too; we went with all three to be safe.
+- *Also check Min dew point \> Min temperature:* we didn't. The Min temperature can be recorded between hourly reports, but dew point only comes from hourly reports, so small violations are normal. Over 2,500 rows break this, mostly by 1-2°F.
+
+```{r}
+# Lowest values
+weather_clean |>
+  arrange(Min.DewpointF) |>
+  select(date, airport, Max.Dew.PointF, MeanDew.PointF, Min.DewpointF) |>
+  head(5)
+
+# Max dew point above Max temperature: how big is the gap?
+weather_clean |>
+  mutate(gap = Max.Dew.PointF - Max.TemperatureF) |>
+  filter(gap > 0) |>
+  count(gap_size = if_else(gap > 5, "more than 5F", "1 to 5F"))
+
+weather_clean |>
+  filter(Max.Dew.PointF > Max.TemperatureF + 5) |>
+  select(date, airport, Max.Dew.PointF, MeanDew.PointF, Min.DewpointF,
+         Max.TemperatureF) |>
+  head(10)
+```
+
+```{r}
+dew_cols <- c("Max.DewPointF", "Mean.DewPointF", "Min.DewPointF")
+
+weather_clean <- weather_clean |>
+  rename(
+    Max.DewPointF  = Max.Dew.PointF,
+    Mean.DewPointF = MeanDew.PointF,
+    Min.DewPointF  = Min.DewpointF
+  ) |>
+  mutate(
+    dew_bad = Min.DewPointF < -60 |
+      Max.DewPointF > Max.TemperatureF + 5,
+    across(all_of(dew_cols), \(x) replace(x, dew_bad %in% TRUE, NA))
+  ) |>
+  select(-dew_bad)
+```
