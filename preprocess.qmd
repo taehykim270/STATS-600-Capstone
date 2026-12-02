@@ -269,3 +269,149 @@ weather_clean <- weather_clean |>
   ) |>
   select(-precip_bad)
 ```
+
+# 3. Max/Mean/Min.TemperatureF
+
+**What it is.** Daily maximum, mean and minimum temperature in °F. Mean is almost always (Max + Min) / 2: over 99% of days are within 1°F. This matters, because a wrong Max or Min usually drags the Mean with it.
+
+**What we found, and what we do.**
+
+1.  **Values above 1000 (3 rows: DEN, SLC, TUL).** They look like several numbers glued together (for example 54112, 621207). The first two digits fit the rest of that day perfectly: for DEN, Max 54 and Min 46 give (54 + 46) / 2 = 50, which is exactly the reported Mean. **Decision:** keep the first two digits.
+
+2.  **Out of range (4 rows).** We use Max \> 120°F, Min \> 100°F, Min \< -50°F. The hottest believable values in the data are 117-119°F at PHX and LAS. Right above that come BIS and MAF at 122°F (both about 40°F hotter than the days around them), MYR at 136°F in February, and MAF with Min -1000.
+
+3.  **Min ≤ Mean ≤ Max is broken (12 rows).** Examples: OLM with Mean 0 (Max 75, Min 51), RDU with Max 0. We can't tell which of the three is wrong.
+
+4.  **Known errors that pass the checks above (4 rows).** Because Mean is computed from Max and Min, a bad Max or Min can still satisfy Min ≤ Mean ≤ Max. We found these by looking at the largest daily ranges (Max - Min):
+
+    - CMI 2008-09-24: Min 0°F in September (Mean 42 = (84 + 0) / 2)
+    - CMI 2008-07-02: Min -1°F in July
+    - CMI 2009-01-19: Max 99°F in January
+    - TUS 2013-07-24: Min 26°F in July
+
+5.  **Max = 0°F is real.** It only shows up in winter at cold northern airports (MOT, BIS, DLH, FSD, ...). The one exception (RDU) is already caught by rule 3.
+
+6.  **Mean far from (Max + Min) / 2 (4 rows).** The gap between Mean and (Max + Min) / 2 falls off steadily up to 7.5°F. The largest of those are real cold-front days, when it stays cold for most of the day (BOS and PVD on 2014-03-13). Then come 4 rows with a gap of 10°F or more that are clearly broken, for example FLG 2006-06-07 with Max 75, Mean 67 and **Min 19** in June (the days around it have lows of about 50). The others are MCO 2010-01-07, GEG 2007-04-05 and TUL 2006-04-04. None are target airports. As in rule 3, we can't tell which value is wrong. **Rule:** \|Mean - (Max + Min) / 2\| ≥ 10°F. A general rule, rather than adding these to the list in rule 4, also works on the validation data.
+
+    We also looked at sudden jumps: days whose Max is at least 25°F warmer or colder than both the day before and the day after (96 days). These look real. On 92% of them, at least one other airport had a change of 15°F or more in the same direction on the same day, which is what a passing front looks like. We keep them.
+
+**Decision.** For every row flagged in 2-4 and 6, set **all three** temperature columns to `NA` (24 rows in total). Because Mean is built from Max and Min, one bad value usually means the Mean is bad too.
+
+**Other options.**
+
+- *Set only the bad column to `NA`:* we'd still be left with a contaminated Mean.
+- *A general rule instead of a hand-made list, e.g. "Max - Min \> 65°F":* it catches the same 4 days without touching real cases (the largest real range we saw is BZN at 65°F). But a hand-made list is easier to read and to argue with. If the validation year shows similar errors, a general rule might be worth switching to.
+- *Impute (e.g. from nearby days):* we leave that to the modeling step.
+
+Note: the 15 target airports have almost no temperature `NA`s (a few days in total), so this step barely changes the target data.
+
+```{r}
+# (a) Values above 1000
+weather_clean |>
+  filter(Max.TemperatureF > 1000 | Min.TemperatureF > 1000) |>
+  select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF)
+
+# (b) Mean is (almost) the average of Max and Min
+weather_clean |>
+  filter(Max.TemperatureF < 1000, Min.TemperatureF < 1000) |>
+  summarise(share_within_1F = mean(
+    abs(Mean.TemperatureF - (Max.TemperatureF + Min.TemperatureF) / 2) <= 1,
+    na.rm = TRUE
+  ))
+```
+
+```{r}
+# (c) Extreme values (the 1000+ rows are excluded here)
+weather_clean |>
+  filter((Max.TemperatureF > 115 & Max.TemperatureF < 1000) | Min.TemperatureF < -40) |>
+  select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF) |>
+  arrange(desc(Max.TemperatureF))
+
+# (d) Min <= Mean <= Max is broken
+weather_clean |>
+  filter(Max.TemperatureF < 1000, Min.TemperatureF < 1000) |>
+  filter(Min.TemperatureF > Mean.TemperatureF | Mean.TemperatureF > Max.TemperatureF) |>
+  select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF)
+```
+
+```{r}
+# (e) Largest daily ranges: this is how we found the known errors
+weather_clean |>
+  filter(Max.TemperatureF < 1000, Min.TemperatureF < 1000, Min.TemperatureF > -1000) |>
+  mutate(daily_range = Max.TemperatureF - Min.TemperatureF) |>
+  arrange(desc(daily_range)) |>
+  select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF, daily_range) |>
+  head(10)
+
+# (f) Max = 0 happens only at cold northern airports
+weather_clean |>
+  filter(Max.TemperatureF == 0) |>
+  count(airport, sort = TRUE)
+```
+
+```{r}
+# (g) Mean far from (Max + Min) / 2: a steady tail up to 7.5F, then 4 broken rows at 10F or more
+#     (only rows that pass the range and order checks above)
+temp_gap <- weather_clean |>
+  filter(Max.TemperatureF <= 120, Min.TemperatureF <= 100, Min.TemperatureF >= -50,
+         Min.TemperatureF <= Mean.TemperatureF, Mean.TemperatureF <= Max.TemperatureF) |>
+  mutate(gap = Mean.TemperatureF - (Max.TemperatureF + Min.TemperatureF) / 2)
+
+temp_gap |>
+  count(abs_gap = cut(abs(gap), c(0, 1, 2, 3, 4, 5, 7.5, 10, Inf), include.lowest = TRUE))
+
+temp_gap |>
+  filter(abs(gap) >= 6) |>
+  arrange(desc(abs(gap))) |>
+  select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF, gap)
+
+# (h) Sudden jumps in Max: at least 25F away from both neighbours, in the same direction.
+#     Most happen on days when another airport also changed by 15F or more the same way (fronts).
+temp_change <- weather_clean |>
+  filter(Max.TemperatureF <= 120) |>
+  arrange(airport, date) |>
+  group_by(airport) |>
+  mutate(change_in = Max.TemperatureF - lag(Max.TemperatureF),
+         change_out = Max.TemperatureF - lead(Max.TemperatureF)) |>
+  ungroup()
+
+jumps <- temp_change |>
+  filter(sign(change_in) == sign(change_out), pmin(abs(change_in), abs(change_out)) >= 25)
+
+jumps |>
+  rowwise() |>
+  mutate(other_airport_moved = any(temp_change$date == date & temp_change$airport != airport &
+                                     sign(temp_change$change_in) == sign(change_in) &
+                                     abs(temp_change$change_in) >= 15, na.rm = TRUE)) |>
+  ungroup() |>
+  summarise(jump_days = n(), share_with_other_airport = mean(other_airport_moved))
+```
+
+```{r}
+temp_cols <- c("Max.TemperatureF", "Mean.TemperatureF", "Min.TemperatureF")
+
+# Errors that pass the range and order checks (format: "airport date")
+temp_known_errors <- c(
+  "CMI 2008-09-24",  # Min 0F in September; Mean = (84 + 0) / 2
+  "CMI 2008-07-02",  # Min -1F in July
+  "CMI 2009-01-19",  # Max 99F in January
+  "TUS 2013-07-24"   # Min 26F in July
+)
+
+weather_clean <- weather_clean |>
+  mutate(
+    # 1) Larger than 1000 (DEN, SLC, TUL): keep the first two digits
+    across(c(Max.TemperatureF, Min.TemperatureF),
+           \(x) if_else(x > 1000, as.integer(substr(x, 1, 2)), x)),
+    # 2) Out of range, Min <= Mean <= Max broken, a known error, or Mean far from (Max + Min) / 2
+    temp_bad = Max.TemperatureF > 120 |
+      Min.TemperatureF > 100 | Min.TemperatureF < -50 |
+      Min.TemperatureF > Mean.TemperatureF |
+      Mean.TemperatureF > Max.TemperatureF |
+      paste(airport, date) %in% temp_known_errors |
+      abs(Mean.TemperatureF - (Max.TemperatureF + Min.TemperatureF) / 2) >= 10,
+    # 3) Set all three temperature columns to NA for flagged rows (rows stay)
+    across(all_of(temp_cols), \(x) replace(x, temp_bad %in% TRUE, NA))
+  ) |>
+  select(-temp_bad)
+```
