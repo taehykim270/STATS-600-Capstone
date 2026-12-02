@@ -683,3 +683,61 @@ weather_clean <- weather_clean |>
     across(all_of(vis_cols), \(x) pmin(x, 10L))
   )
 ```
+
+# 8. Max/Mean.Wind.SpeedMPH
+
+**What it is.** Daily maximum and mean sustained wind speed in mph. (Gusts are a separate column, see the next section.)
+
+**What we found.**
+
+- **Mean \> Max on 95 rows.** That's impossible, and we can't tell which one is wrong (for example BZN 2006-08-30: Mean 72, Max 31; BUF 2006-01-20: Mean 14, Max 0).
+- **Max is clearly wrong on 41 more rows:**
+  - Max above 75 mph (hurricane force) at inland airports: MCO 1000, OKC 241, TVC 230, FSD 217, and MYR at 117-139 several times. The strongest real winds in the data are 60-70 mph: **Hurricane Wilma** (2005-10-24: MIA 69, FLL 67, and EYW 67 with Mean 58) and severe thunderstorms (AMA 2008-07-28 and OMA 2011-08-18, both 70).
+  - Max far above the gust (Max \> gust + 15 mph), e.g. DSM 2006-11-02 with Max 64 and gust 23. We only compare when the gust looks valid (between 1 and 99).
+- Real storms stay: Wilma (EYW, MIA, FLL), Katrina (MOB 2005-08-29), Ike (HOU 2008-09-13), Sandy (LGA 2012-10-29), the 2012 derecho (IAD 2012-06-29). Days with Max 55-70 mph usually have a gust that's even higher, which fits thunderstorms.
+- Max = Mean = 0 days are calm days and stay.
+- **A gray zone we leave alone.** Some days have a high Max on an otherwise calm day without a thunderstorm, for example OAK 2008-10-28 (Max 74, Mean 5) or OLM 2013-10-27 (Max 71, Mean 10, the first day of a few odd days at OLM). Some of these are probably errors. But a high Max with a low Mean is also what a short, strong gust front looks like (IAD on the 2012 derecho day: Max 59, Mean 6), and the ratio Max / Mean has no clear break between real and fake. Wind is a minor input, so we keep them.
+
+**Decision.** Mean \> Max: both become `NA`. Max-only problems: only Max becomes `NA`, Mean stays (136 rows in total). **This has to run before the gust cleaning**, because both steps compare wind and gust.
+
+```{r}
+# Mean above Max
+weather_clean |>
+  filter(Mean.Wind.SpeedMPH > Max.Wind.SpeedMPH) |>
+  select(date, airport, Max.Wind.SpeedMPH, Mean.Wind.SpeedMPH, Max.Gust.SpeedMPH) |>
+  head(10)
+
+# Very high Max: where does real end and fake begin?
+weather_clean |>
+  filter(Max.Wind.SpeedMPH > 60) |>
+  select(date, airport, Max.Wind.SpeedMPH, Mean.Wind.SpeedMPH, Max.Gust.SpeedMPH) |>
+  arrange(desc(Max.Wind.SpeedMPH))
+
+# Max far above a valid gust
+weather_clean |>
+  filter(Max.Gust.SpeedMPH > 0, Max.Gust.SpeedMPH < 100,
+         Max.Wind.SpeedMPH > Max.Gust.SpeedMPH + 15) |>
+  select(date, airport, Max.Wind.SpeedMPH, Mean.Wind.SpeedMPH, Max.Gust.SpeedMPH)
+
+# Gray zone: high Max on a calm day without a thunderstorm (kept)
+weather_clean |>
+  filter(Max.Wind.SpeedMPH >= 50, Max.Wind.SpeedMPH <= 75,
+         Mean.Wind.SpeedMPH <= 10, !(ev_thunder %in% TRUE)) |>
+  select(date, airport, Max.Wind.SpeedMPH, Mean.Wind.SpeedMPH, Max.Gust.SpeedMPH) |>
+  arrange(desc(Max.Wind.SpeedMPH))
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(
+    # Mean cannot exceed Max: unclear which is wrong -> both NA
+    wind_bad = Mean.Wind.SpeedMPH > Max.Wind.SpeedMPH,
+    # Max only: hurricane force at inland airports, or far above a valid gust
+    wind_max_bad = Max.Wind.SpeedMPH > 75 |
+      (Max.Gust.SpeedMPH > 0 & Max.Gust.SpeedMPH < 100 &
+         Max.Wind.SpeedMPH > Max.Gust.SpeedMPH + 15),
+    Max.Wind.SpeedMPH  = replace(Max.Wind.SpeedMPH, (wind_bad | wind_max_bad) %in% TRUE, NA),
+    Mean.Wind.SpeedMPH = replace(Mean.Wind.SpeedMPH, wind_bad %in% TRUE, NA)
+  ) |>
+  select(-wind_bad, -wind_max_bad)
+```
