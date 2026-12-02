@@ -741,3 +741,55 @@ weather_clean <- weather_clean |>
   ) |>
   select(-wind_bad, -wind_max_bad)
 ```
+
+# 9. Max.Gust.SpeedMPH
+
+**What it is.** In this data, it behaves like **the strongest wind of the day (peak gust)**, not like the strict airport definition, where a gust is only reported when the wind jumps by 10+ knots. Evidence: it has a value on about 93% of days, it's almost always at or above Max wind speed, and the median difference is only about 5 mph.
+
+**What we found.**
+
+- **`NA` on 23,270 rows (6.5%).** That's about 20% of days in 2005-2006 but only 2-3% from 2009 on, and up to about 38% at HFD and UNV. `NA` days tend to be calmer (lower Max wind speed). Max wind speed is still there on almost all of those days, so the station was working; only the gust value is missing.
+  - So `NA` does **not** mean "no wind", and it shouldn't be filled with 0. Filling with the average would also be biased, because `NA` days are calmer than average.
+- **Impossible values:** gust \> 100 mph (e.g. MCO 1000, several in the 230s). The strongest real gust in the data is about 99 mph at FLL during Wilma.
+- **Gust \> Max wind + 40 mph:** mostly at OAK, BTR, TLH and LIT (e.g. OAK 2012-05-13: wind 30, gust 83). Max wind is a 2-minute average at the hourly report, so a thunderstorm between reports can show up only in the gust. A 20-30 mph gap can be real, which is why we use a generous 40 mph cutoff.
+- **Gust = 0 while Max wind is not 0:** a placeholder. Gust = 0 with Max wind = 0 is a calm day and stays.
+
+**Decision.** Gust \> 100, gust \> Max wind + 40, or (gust = 0 and Max wind ≠ 0) → `NA` (439 rows). After this, about 6.6% of gust values are `NA`. **This uses the Max wind speed after its cleaning in Section 8.**
+
+**How the models use it.** Gust is left out of the local weather inputs (Step 3) because of the `NA` pattern, but it is one of the weather fields from other airports in Step 7. There, like every field, it enters as its departure from the seasonal normal, and a missing value counts as "normal" (departure 0).
+
+```{r}
+# NA share by year
+weather_clean |>
+  group_by(year = format(date, "%Y")) |>
+  summarise(share_NA = mean(is.na(Max.Gust.SpeedMPH)))
+
+# NA days are calmer, but Max wind is still recorded
+weather_clean |>
+  group_by(gust_missing = is.na(Max.Gust.SpeedMPH)) |>
+  summarise(days = n(),
+            median_max_wind = median(Max.Wind.SpeedMPH, na.rm = TRUE),
+            max_wind_also_NA = sum(is.na(Max.Wind.SpeedMPH)))
+
+# Impossible or too-large values
+weather_clean |>
+  filter(Max.Gust.SpeedMPH > 100 | Max.Gust.SpeedMPH > Max.Wind.SpeedMPH + 40) |>
+  count(airport, sort = TRUE) |>
+  head(10)
+
+# Gust = 0: calm day or placeholder?
+weather_clean |>
+  filter(Max.Gust.SpeedMPH == 0) |>
+  count(max_wind_is_zero = Max.Wind.SpeedMPH %in% 0)
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(
+    gust_bad = Max.Gust.SpeedMPH > 100 |
+      Max.Gust.SpeedMPH > Max.Wind.SpeedMPH + 40 |
+      (Max.Gust.SpeedMPH == 0 & !(Max.Wind.SpeedMPH %in% 0)),
+    Max.Gust.SpeedMPH = replace(Max.Gust.SpeedMPH, gust_bad %in% TRUE, NA)
+  ) |>
+  select(-gust_bad)
+```
