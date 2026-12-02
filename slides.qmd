@@ -7,6 +7,9 @@ format:
     fontsize: 10pt
     navigation: horizontal
     section-titles: true
+    header-includes:
+      - \linespread{1.15}
+      - \addtobeamertemplate{itemize/enumerate body begin}{}{\setlength{\itemsep}{3pt}}
 execute:
   echo: false
 ---
@@ -30,3 +33,22 @@ execute:
 2.  **If we can't tell which value is wrong, all related columns become `NA`.** Example: Min temperature above Mean. **If we can tell, only that value does.** Example: a pressure spike on the Max side only.
 3.  **Real extreme weather stays.** Hurricanes, record lows and floods are real, even when they look like outliers.
 4.  **No `na.omit()`.** Each analysis drops `NA`s only in the columns it uses.
+
+## Real or error? Temperature
+
+Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). That gives us a check.
+
+| Airport, day     |    Max | Mean |    Min | What we do                                   |
+|------------------|-------:|-----:|-------:|----------------------------------------------|
+| DEN 2009-06-02   |  54112 |   50 | 461159 | Keep first two digits: (54 + 46) / 2 = 50    |
+| OLM 2005-06-09   |     75 |    0 |     51 | Mean below Min, unclear which: all three `NA` |
+| FLG 2006-06-07   |     75 |   67 |     19 | Mean 20°F off (Max + Min) / 2: all three `NA` |
+
+-   In total, 3 rows fixed and 24 rows set to `NA`, out of 357,896.
+
+## Real or error? Sudden changes
+
+![](figures/real_or_error.pdf){width=84%}
+
+-   **Left:** one value jumps away and back, alone, and the Mean (67°F) doesn't follow. An error.
+-   **Right:** three nearby airports jump on the same day. A front passing through. Real, so we keep it (92% of the 96 big jumps look like this).
