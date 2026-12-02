@@ -511,4 +511,89 @@ year_plot <- ggplot(final_year, aes(factor(year), mse_day15)) +
   theme(panel.grid.major.x = element_blank())
 save_figure(year_plot, "final_years", width = 3.6, height = 3.0)
 
+# 21. Final model: inputs kept (nonzero coefficients) per model, by input group --
+final <- readRDS("final_models.rds")
+weather_fields <- final$weather$fields          # names like "moisture1", "dynamics3"
+field_group <- c(moisture = "Moisture", dynamics = "Pressure and wind", sky = "Sky", wet = "Rain and events")
+input_group <- function(nm) {
+  g <- rep("Other", length(nm))
+  g[nm %in% c("sin1", "cos1", "sin2", "cos2")] <- "Season"
+  g[grepl("^lag|^other_", nm)] <- "Own temperature"
+  local_names <- c("pressure", "pressure_change", "dew_point", "humidity", "wind_u", "wind_v",
+                   "cloud", "visibility", "precip", "rain", "snow", "fog", "thunder")
+  g[nm %in% c(local_names, paste0(local_names, "_d1"))] <- "Local weather"
+  g[grepl("^(t|tc|p|pc)_[A-Z]{3}$", nm)] <- "Other airports:\ntemp. and pressure"
+  w <- grepl("^wc?_", nm)
+  fld <- sub("^wc?_(.*)_[A-Z]{3}$", "\\1", nm[w])
+  g[w] <- paste0("More weather:\n", tolower(field_group[sub("[0-9]+$", "", names(weather_fields)[match(fld, weather_fields)])]))
+  g
+}
+kept_inputs <- bind_rows(lapply(final$models, \(m)
+  tibble(lead = m$lead, airport = m$airport, target = m$target, name = names(m$coef)[-1]))) |>
+  mutate(group = input_group(name))
+group_levels <- c("Season", "Own temperature", "Local weather", "Other airports:\ntemp. and pressure",
+                  "More weather:\nmoisture", "More weather:\npressure and wind", "More weather:\nsky",
+                  "More weather:\nrain and events")
+kept_by_group <- kept_inputs |>
+  count(lead, group) |>
+  tidyr::complete(lead, group, fill = list(n = 0)) |>   # every group gets all 5 leads (0 = not used at that lead)
+  mutate(per_model = n / 45, group = factor(group, levels = group_levels),
+         lead = factor(paste("Lead", lead)))
+kept_plot <- ggplot(kept_by_group, aes(per_model, factor(group, levels = rev(group_levels)), fill = lead)) +
+  geom_col(position = position_dodge(width = 0.85, reverse = TRUE), width = 0.8) +
+  scale_fill_manual(values = c("Lead 1" = "#0e3d7e", "Lead 2" = "#1b64be", "Lead 3" = "#338ced",
+                               "Lead 4" = "#84b9f3", "Lead 5" = "#cce3fd"), name = NULL) +
+  labs(x = "Inputs kept per model (average)", y = NULL) +
+  guides(fill = guide_legend(nrow = 2)) +
+  theme_slides +
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(color = ink, size = 9))
+save_figure(kept_plot, "final_kept", width = 3.9, height = 3.6)
+
+# 22. Final model: where the Detroit (Mean temperature) model looks, lead 1 vs lead 5
+airport_of <- \(nm) ifelse(grepl("_[A-Z]{3}$", nm), sub(".*_([A-Z]{3})$", "\\1", nm), NA)
+dtw_kept <- kept_inputs |>
+  filter(airport == "DTW", target == "Mean", lead %in% c(1, 5)) |>
+  mutate(at = airport_of(name)) |>
+  filter(!is.na(at), at != "DTW") |>
+  count(lead, at, name = "kept")
+dtw_map <- function(h) {
+  pts <- coords |>
+    left_join(filter(dtw_kept, lead == h), by = c("code" = "at")) |>
+    mutate(kept = coalesce(kept, 0L))
+  ggplot() +
+    geom_polygon(data = states, aes(long, lat, group = group), fill = "white", color = rule, linewidth = 0.3) +
+    geom_point(data = filter(pts, kept == 0), aes(lon, lat), color = "#d9d9d9", size = 1.1) +
+    geom_point(data = filter(pts, kept > 0), aes(lon, lat, size = kept), color = accent, alpha = 0.8) +
+    geom_point(data = filter(coords, code == "DTW"), aes(lon, lat), color = ink, shape = 18, size = 4) +
+    scale_size_area(max_size = 5, limits = c(1, max(dtw_kept$kept)), breaks = c(1, 3, 5, 7), name = "Inputs kept") +
+    coord_quickmap() +
+    labs(subtitle = paste0("Lead ", h, ": ", sum(dtw_kept$kept[dtw_kept$lead == h]), " inputs at ",
+                           sum(dtw_kept$lead == h), " airports")) +
+    theme_void(base_size = 12) +
+    theme(legend.position = "bottom", text = element_text(color = ink))
+}
+save_figure(patchwork::wrap_plots(dtw_map(1), dtw_map(5), nrow = 1, guides = "collect") &
+              theme(legend.position = "bottom"), "final_dtw_map", height = 3.0)
+
+# 23. Final model: MSE by airport and by month --------------------------------
+final_cells <- filter(s7a$cells, method == "Final model")
+by_airport <- score(final_cells, airport) |> arrange(mse) |> mutate(airport = factor(airport, levels = airport))
+airport_plot <- ggplot(by_airport, aes(mse, airport)) +
+  geom_col(fill = accent, width = 0.7) +
+  labs(x = "MSE (all start days)", y = NULL, subtitle = "By airport") +
+  theme_slides +
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(color = ink, size = 9))
+by_month <- score(final_cells, month, target)
+month_plot <- ggplot(by_month, aes(month, mse, color = target)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 1.8) +
+  scale_color_manual(values = c(Max = "#f47230", Mean = accent, Min = "#00b894"),
+                      breaks = c("Max", "Mean", "Min"), name = NULL) +
+  scale_x_continuous(breaks = c(1, 4, 7, 10), labels = c("Jan", "Apr", "Jul", "Oct")) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(x = "Month of the start day", y = "MSE", subtitle = "By month and temperature type") +
+  theme_slides
+save_figure(patchwork::wrap_plots(airport_plot, month_plot, nrow = 1, widths = c(1, 1.3)),
+            "final_breakdown", height = 3.2)
+
 cat("Figures saved in figures/\n")

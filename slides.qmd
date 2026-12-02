@@ -80,6 +80,16 @@ fin7_all  <- score(fin7)
 fin7_lead <- score(fin7, lead)
 fin7_year <- score(fin7, year)
 pm   <- \(r) paste0(fmt(r$gain), " ± ", fmt(r$se))
+fm       <- readRDS("final_models.rds")
+kept_w   <- tapply(sapply(fm$models, \(m) length(m$coef) - 1), sapply(fm$models, `[[`, "lead"), mean)
+kept_5   <- tapply(sapply(fm$models_step5, \(m) length(m$coef) - 1), sapply(fm$models_step5, `[[`, "lead"), mean)
+n_in     <- \(h) { n <- s7w$n_inputs$n[s7w$n_inputs$lead == h]; if (min(n) == max(n)) big(min(n)) else paste0(big(min(n)), "-", big(max(n))) }
+lam_w    <- \(g) signif(fm$weather$lambda[[g]], 2)
+fin7_lt  <- score(fin7, lead, target)
+mlt      <- \(h, t) fmt(fin7_lt$mse[fin7_lt$lead == h & fin7_lt$target == t], 1)
+fin7_t   <- score(fin7, target)
+fin7_ap  <- score(fin7, airport) |> arrange(mse)
+fin7_mo  <- score(fin7, month)
 ```
 
 # Data and cleaning
@@ -97,8 +107,8 @@ pm   <- \(r) paste0(fmt(r$gain), " ± ", fmt(r$se))
 
 ## Ground rules for cleaning
 
-1.  **A bad value becomes `NA`; rows are never deleted.** One wrong column shouldn't throw away the good values in the other columns on that day.
-2.  **If we can't tell which value is wrong, all related columns become `NA`.** Example: Min temperature above Mean. **If we can tell, only that value does.** Example: a pressure spike on the Max side only.
+1.  **A bad value becomes `NA`; rows are never deleted.** Deleting a row for one wrong value would also lose the good values in its other columns.
+2.  **If we can't tell which value is wrong, all related columns become `NA`.** Example: Min temperature above Mean. **If we can tell, only that value becomes `NA`.** Example: a pressure spike on the Max side only.
 3.  **Real extreme weather stays.** Hurricanes, record lows and floods are real, even when they look like outliers.
 4.  **No `na.omit()`.** Each analysis drops `NA`s only in the columns it uses.
 
@@ -109,17 +119,17 @@ Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). T
 | Airport, day     |    Max | Mean |    Min | What we do                                   |
 |------------------|-------:|-----:|-------:|----------------------------------------------|
 | DEN 2009-06-02   |  54112 |   50 | 461159 | Keep first two digits: (54 + 46) / 2 = 50    |
-| OLM 2005-06-09   |     75 |    0 |     51 | Mean below Min, unclear which: all three `NA` |
-| FLG 2006-06-07   |     75 |   67 |     19 | Mean 20°F off (Max + Min) / 2: all three `NA` |
+| OLM 2005-06-09   |     75 |    0 |     51 | Mean below Min; can't tell which is wrong: all three `NA` |
+| FLG 2006-06-07   |     75 |   67 |     19 | Mean 20°F away from (Max + Min) / 2: all three `NA` |
 
 -   In total, 3 rows fixed and 24 rows set to `NA`, out of 357,896.
 
 ## Real or error? Sudden changes
 
-![](figures/real_or_error.pdf){width=84%}
+![](figures/real_or_error.pdf){width=78%}
 
--   **Left:** one value jumps away and back, alone, and the Mean (67°F) doesn't follow. An error.
--   **Right:** three nearby airports jump on the same day. A front passing through. Real, so we keep it (92% of the 96 big jumps look like this).
+-   **Left:** one value drops for a single day and comes right back, and the Mean (67°F) doesn't drop with it: an error.
+-   **Right:** three nearby airports jump on the same day. A weather front passing through. Real, so we keep it (92% of the 96 big jumps look like this).
 
 ## Where the data is missing
 
@@ -188,7 +198,7 @@ Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). T
 ::: {.column width="55%"}
 -   **Day-15 score:** the start day is always the 15th, exactly like the task. 12 start days a year, `r big(s1$setup$forecasts_day15)` forecasts over 10 years.
 -   **All-start-days score:** **every** day is a start day (about `r round(s1$setup$start_days_per_year)` a year). Same question, 15 days in and 5 out, but `r big(s1$setup$forecasts_all)` forecasts: about 30 times more.
--   Many more forecasts means much less noise (left).
+-   More forecasts give a much less noisy score (left).
 -   **We choose between models with the all-start-days score, and report the day-15 score.**
 :::
 ::::
@@ -240,7 +250,7 @@ Example, Step 1 baseline regression: MSE `r fmt(sc1$mse)`, SE `r fmt(sc1$se)`, d
 ![](figures/score_compare.pdf){width=70%}
 
 -   **Gain in year $y$** = MSE$_y$(simpler) $-$ MSE$_y$(new); $\text{SE} = \text{sd}(\text{gains}) / \sqrt{10}$. **Keep the new model only if the mean gain > 2 SE**; otherwise keep the simpler one.
--   Example: gain `r fmt(cmp1$gain)` ± `r fmt(cmp1$se)`, better in `r cmp1$years_improved` of 10 years: keep. Pairing by year cancels what both share (2013-2014 were hard for both).
+-   Example: gain `r fmt(cmp1$gain)` ± `r fmt(cmp1$se)`, better in `r cmp1$years_improved` of 10 years: keep. Comparing year by year removes what both models share (2013-2014 were hard for both).
 
 # Step 1: Baseline regression
 
@@ -283,9 +293,9 @@ $$
 
 ## What the regression learned
 
-![](figures/step1_weights.pdf){width=86%}
+![](figures/step1_weights.pdf){width=80%}
 
--   **Lead 1:** the start day gets almost all the weight (`r fmt(w1_lag0[1])`), and the day before a negative one: the forecast follows the latest change. **By lead 5** the start day's weight falls to `r fmt(w1_lag0[5])` and the other 14 days share the rest. Persistence for short leads, an average for long leads.
+-   **Lead 1:** the start day gets almost all the weight (`r fmt(w1_lag0[1])`), and the day before gets a negative weight, so the forecast continues the latest change. **By lead 5** the start day's weight falls to `r fmt(w1_lag0[5])` and the other 14 days share the rest. So it acts like persistence at short leads and like an average at long leads.
 -   **The weights add up to slightly less than 1,** so every forecast is pulled toward about `r round(mean(w1_level$level))`°F: the same level for Key West in July and Duluth in January.
 
 ## The residuals follow the seasons
@@ -357,7 +367,7 @@ Add sine and cosine terms of the **target day's** day of the year $d$, with $\om
 \normalsize
 
 -   **The biggest gain: each airport gets its own cycle (M3).** A shared cycle can't fit Duluth and Key West at once.
--   **A shared asymmetric cycle doesn't help (M2),** but each airport's does (M4): the asymmetry is strong at SLC, DEN and SEA and almost absent at BOS and TVC, so a shared one averages it away. M4 only just passes (`r fmt(r2("M4", "gain") / r2("M4", "se"), 1)` SE, `r r2("M4", "years_improved")` of 10 years).
+-   **A shared asymmetric cycle doesn't help (M2),** but each airport's does (M4): the asymmetry is strong at SLC, DEN and SEA and almost absent at BOS and TVC, so one shared curve cancels it out. M4 barely passes (`r fmt(r2("M4", "gain") / r2("M4", "se"), 1)` SE, `r r2("M4", "years_improved")` of 10 years).
 -   **MSE `r mse2("M0")` → `r mse2("M4")`** (day-15: `r mse2("M0", "mse_day15")` → `r mse2("M4", "mse_day15")`).
 
 ## Residual check: the seasonal pattern is gone
@@ -401,7 +411,7 @@ Each block is added to the current model and **kept only if it passes our rule**
 ::: {.column width="48%"}
 -   Each input (except yes/no flags) enters as its **departure from that airport's usual value for that day of the year**.
 -   The usual value: a 2-harmonic seasonal curve per airport, as in Step 2.
--   So an input says "higher or lower than usual here, today".
+-   So each input tells us whether today is higher or lower than usual at that airport.
 -   In Step 3 this barely changes the forecasts (the model already has each airport's season). **It matters from Step 4 on**, when one airport's input is used for many targets.
 :::
 ::::
@@ -458,7 +468,7 @@ Weather moves from place to place, so other airports may show what is coming. Fr
 ![](figures/step4_gain.pdf){width=66%}
 
 -   **All four blocks pass. Upwind airports help most** (`r fmt(r4("H", "gain"))`, in 10 of 10 years).
--   **The pressure gradient adds only a little** (`r fmt(r4("I", "gain"))`): it is almost a combination of the nearest airports' pressures, which are already in.
+-   **The pressure gradient adds only a little** (`r fmt(r4("I", "gain"))`): it is almost a combination of the nearest airports' pressures, which are already in the model.
 -   **The largest settings won:** $k$ = 10 (gain `r fmt(tune4("G", 10)$gain)`, against `r fmt(tune4("G", 1)$gain)` for $k$ = 1) and $n$ = 16 (`r fmt(tune4("J", 16)$gain)`, against `r fmt(tune4("J", 2)$gain)` for $n$ = 2).
 
 ## The gain now reaches longer leads
@@ -476,16 +486,26 @@ Weather moves from place to place, so other airports may show what is coming. Fr
 
 ## The model: every airport, one model per target
 
--   **One model per target airport, temperature type and lead:** `r s5$n_models` models, each fitted on about `r big(s5$n_per_model)` forecasts. A slope on "Seattle pressure" should differ between Denver and Boston.
--   **Inputs (`r s5$n_inputs` per model):** the 15 lags, the Step 3 local weather, the seasonal terms, and **every other airport's** Mean temperature and pressure (departure and 1-day change).
--   With `r s5$n_inputs` inputs and a few thousand rows, plain OLS would overfit. So we add a **penalty** on the size of the coefficients:
+-   **One model per target airport, temperature type and lead:** `r s5$n_models` models, each fitted on about `r big(s5$n_per_model)` forecasts.
+-   Why per airport: a slope on "Seattle pressure" should differ between Denver and Boston.
+-   **Inputs (`r s5$n_inputs` per model):**
+    -   the 15 lags and the Step 3 local weather;
+    -   the seasonal terms;
+    -   **every other airport's** Mean temperature and pressure (departure and 1-day change).
+-   With `r s5$n_inputs` inputs and a few thousand rows, plain OLS would overfit. So we add a **penalty** (next slide).
+
+## The penalty: ridge, Lasso and elastic net
+
+Each model minimizes the squared error **plus** a penalty on the size of the coefficients:
 
 $$
 \min_{\beta}\; \sum_i (y_i - x_i^\top \beta)^2 \;+\; \lambda \Big[ \tfrac{1-\alpha}{2} \textstyle\sum_j \beta_j^2 + \alpha \sum_j |\beta_j| \Big]
 $$
 
--   **Ridge** ($\alpha = 0$) shrinks all slopes. **Lasso** ($\alpha = 1$) sets many slopes to exactly 0. **Elastic net** ($\alpha = 0.5$) is in between.
--   Inputs are standardized first. The seasonal terms are **not penalized**: each airport's own cycle stays in full.
+-   **Ridge** ($\alpha = 0$) shrinks all slopes toward 0.
+-   **Lasso** ($\alpha = 1$) sets many slopes to exactly 0.
+-   **Elastic net** ($\alpha = 0.5$) is in between.
+-   Inputs are standardized first. The seasonal terms are **not penalized**, so each airport's own cycle stays in full.
 
 ## Choosing the penalty $\lambda$
 
@@ -510,8 +530,8 @@ $$
 | Lasso | `r mse5l("Lasso", 1)` | `r mse5l("Lasso", 2)` | `r mse5l("Lasso", 3)` | `r mse5l("Lasso", 4)` | `r mse5l("Lasso", 5)` | `r mse5("Lasso")` | `r mse5("Lasso", "mse_day15")` |
 | **Elastic net** | `r mse5l("Elastic net", 1)` | `r mse5l("Elastic net", 2)` | `r mse5l("Elastic net", 3)` | `r mse5l("Elastic net", 4)` | `r mse5l("Elastic net", 5)` | **`r mse5("Elastic net")`** | `r mse5("Elastic net", "mse_day15")` |
 
--   **All three penalized models beat the Step 4 model;** elastic net is best by a little. Gain over Step 4: **`r fmt(cmp5$gain)` ± `r fmt(cmp5$se)`**, better in `r cmp5$years_improved` of 10 years.
--   **The gain is at leads 1-3:** separate slopes for each nearby airport carry the weather that's arriving. At lead 5, little is left to gain.
+-   **All three penalized models beat the Step 4 model;** elastic net is slightly better than the other two. Gain over Step 4: **`r fmt(cmp5$gain)` ± `r fmt(cmp5$se)`**, better in `r cmp5$years_improved` of 10 years.
+-   **The gain is at leads 1-3:** a separate slope for each nearby airport captures the weather that is coming. At lead 5, little is left to gain.
 -   **Next (Step 6):** checks on the final candidate, forward and backward in time.
 
 # Step 6: Final checks
@@ -546,7 +566,7 @@ So far every fold trained on all other years, earlier and later. The validation 
 |-------------------------------------------------------------|-----------------------------------|---------------------|
 | A different target: the departure from normal | `r pm(g7(s7$check))` | tie: not used |
 | More weather from other airports, leads 1-2 | `r pm(w7("Leads 1-2"))`, `r w7("Leads 1-2")$years_improved` of 10 years | **kept** |
-| \ \ \ \ same, leads 3-5 | `r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years | **kept** (just) |
+| \ \ \ \ same, leads 3-5 | `r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years | **kept** (barely) |
 | Average two models, leads 3-5 | `r pm(a7("Leads 3-5"))`, `r a7("Leads 3-5")$years_improved` of 10 years | **kept** |
 | \ \ \ \ same, leads 1-2 | `r pm(a7("Leads 1-2"))` | not used |
 | Fill rule for missing temperatures | depends on the gap | in `predict.R` |
@@ -582,14 +602,14 @@ So far every fold trained on all other years, earlier and later. The validation 
 
 -   Added to the Step 5 inputs: up to about `r big(max(s7w$n_inputs$n))` inputs per model, so the penalty is essential. Each lead group gets its own $\lambda$.
 -   **Leads 1-2: a large, clear gain:** `r fmt(w7("Leads 1-2", "1")$gain)` at lead 1, `r fmt(w7("Leads 1-2", "2")$gain)` at lead 2, in 10 of 10 years. Weather coming in (moisture, wind, cloud nearby) says a lot about tomorrow.
--   **Leads 3-5: small** (`r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years). It passes, but only just.
+-   **Leads 3-5: small** (`r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years). It barely passes.
 
 ## Averaging two models
 
 -   At leads 3-5 the more-weather model and the Step 5 model are about equally good, but their errors differ. **The average of two such forecasts is often better than either.**
 -   We test the simple average (weights ½ and ½, not tuned) against the more-weather model, for each lead group.
 -   **Leads 3-5: better,** `r pm(a7("Leads 3-5"))`, in `r a7("Leads 3-5")$years_improved` of 10 years. On day-15 start days: `r pm(a15("Leads 3-5"))`.
--   **Leads 1-2: worse** (`r fmt(a7("Leads 1-2")$gain)`): one model is clearly better there, so averaging only dilutes it.
+-   **Leads 1-2: worse** (`r fmt(a7("Leads 1-2")$gain)`): one model is clearly better there, so averaging only makes it worse.
 -   **Honest note:** this test was added after seeing the weak lead 3-5 result. The weights are fixed, which keeps the extra optimism small.
 
 ## Missing temperatures in the validation data
@@ -617,6 +637,47 @@ The model needs all 15 past days at the target airport. **Test:** in every held-
 -   **The biggest steps:** knowing the date (Step 2) and other airports (Step 4). Each later step adds less.
 -   Step 6 was a set of checks and changed nothing.
 
+## The final model, lead by lead
+
+One elastic net for each target airport, temperature type and lead. What each lead uses:
+
+\small
+
+| Lead | Forecast | Inputs per model | Kept (nonzero) | $\lambda$ |
+|------|-------------------------------------------|-----------------|-----------------|-------------|
+| 1 | more-weather model | `r n_in(1)` | `r round(kept_w[["1"]])` | `r lam_w("Leads 1-2")` |
+| 2 | more-weather model | `r n_in(2)` | `r round(kept_w[["2"]])` | `r lam_w("Leads 1-2")` |
+| 3 | ½ more-weather + ½ Step 5 model | `r n_in(3)` + `r s5$n_inputs` | `r round(kept_w[["3"]])` + `r round(kept_5[["3"]])` | `r lam_w("Leads 3-5")`, `r signif(fm$lambda, 2)` |
+| 4 | ½ more-weather + ½ Step 5 model | `r n_in(4)` + `r s5$n_inputs` | `r round(kept_w[["4"]])` + `r round(kept_5[["4"]])` | `r lam_w("Leads 3-5")`, `r signif(fm$lambda, 2)` |
+| 5 | ½ more-weather + ½ Step 5 model | `r n_in(5)` + `r s5$n_inputs` | `r round(kept_w[["5"]])` + `r round(kept_5[["5"]])` | `r lam_w("Leads 3-5")`, `r signif(fm$lambda, 2)` |
+
+\normalsize
+
+-   **Most coefficients are exactly 0:** the more-weather models keep about 2-8% of their inputs, the Step 5 models about 20%.
+-   At leads 1-2 the number of inputs differs by airport: more airports lie within 1,500 or 3,000 km in the east.
+-   In total: `r length(fm$models)` more-weather models + `r length(fm$models_step5)` Step 5 models (used at leads 3-5).
+
+## What the model uses
+
+:::: {.columns}
+::: {.column width="52%"}
+![](figures/final_kept.pdf)
+:::
+::: {.column width="48%"}
+-   **Most kept inputs are weather at other airports,** above all pressure and wind.
+-   Rain and events are used only at lead 1, and sky only at leads 1, 2 and 5, by design.
+-   **The target's own temperature needs only a few inputs**, but strong ones: the start day, or the day's Max and Min departures, which carry the same information.
+-   A count is not the same as importance: one strong input can matter more than ten weak ones.
+:::
+::::
+
+## Where it looks: the Detroit model (Mean temperature)
+
+![](figures/final_dtw_map.pdf){width=86%}
+
+-   **Lead 1:** many airports in the upper Midwest, to the west and northwest: the weather that arrives tomorrow.
+-   **Lead 5:** fewer airports, and much farther west (the Pacific Northwest, California): weather 5 days away starts far upstream.
+
 ## Final model and expected MSE
 
 :::: {.columns}
@@ -628,14 +689,34 @@ The model needs all 15 past days at the target airport. **Test:** in every held-
 ::: {.column width="58%"}
 \small
 
-| Lead | 1 | 2 | 3 | 4 | 5 |
-|------|----:|----:|----:|----:|----:|
-| MSE | `r fmt(fin7_lead$mse[1], 1)` | `r fmt(fin7_lead$mse[2], 1)` | `r fmt(fin7_lead$mse[3], 1)` | `r fmt(fin7_lead$mse[4], 1)` | `r fmt(fin7_lead$mse[5], 1)` |
+| Lead | Max | Mean | Min |
+|------|-----:|-----:|-----:|
+| 1 | `r mlt(1, "Max")` | `r mlt(1, "Mean")` | `r mlt(1, "Min")` |
+| 2 | `r mlt(2, "Max")` | `r mlt(2, "Mean")` | `r mlt(2, "Min")` |
+| 3 | `r mlt(3, "Max")` | `r mlt(3, "Mean")` | `r mlt(3, "Min")` |
+| 4 | `r mlt(4, "Max")` | `r mlt(4, "Mean")` | `r mlt(4, "Min")` |
+| 5 | `r mlt(5, "Max")` | `r mlt(5, "Mean")` | `r mlt(5, "Min")` |
 
 \normalsize
 
--   **Final model:** one elastic net per airport, type and lead, with more weather from other airports, averaged with the Step 5 model at leads 3-5.
 -   **Expected validation MSE: about `r fmt(fin7_all$mse_day15, 1)`** (day-15). Single years: `r fmt(min(fin7_year$mse_day15), 1)` to `r fmt(max(fin7_year$mse_day15), 1)`.
+-   **Max is the hardest type** (`r fmt(fin7_t$mse[fin7_t$target == "Max"], 1)`, against about `r fmt(fin7_t$mse[fin7_t$target == "Mean"], 0)` for Mean and Min).
 -   Slightly optimistic: the design and $\lambda$ were chosen on the same folds.
 :::
 ::::
+
+## Where the errors are large
+
+![](figures/final_breakdown.pdf){width=76%}
+
+-   **By airport:** hardest at `r fin7_ap$airport[15]` (`r fmt(fin7_ap$mse[15], 0)`) and `r fin7_ap$airport[14]` (`r fmt(fin7_ap$mse[14], 0)`), inland with big swings; easiest at `r fin7_ap$airport[1]` (`r fmt(fin7_ap$mse[1], 0)`), `r fin7_ap$airport[2]` and `r fin7_ap$airport[3]`, where the ocean keeps temperatures steady.
+-   **By month:** highest in winter (January `r fmt(fin7_mo$mse[1], 0)`), lowest in summer (July `r fmt(fin7_mo$mse[7], 0)`). Max is hardest in spring.
+
+## How a forecast is made (`predict.R`)
+
+1.  **Read** the validation data: days 1-15 of each month, 98 airports.
+2.  **Clean** it with the same rules as the training data (ranges, order checks, codes, spikes).
+3.  **Fill** missing temperatures at the target airports: straight line inside a gap; carry one day at the end; halfway to the normal for two or more.
+4.  **Build the inputs** for the 15th of each month: the 15 past days, local weather, seasonal terms, and other airports' weather as departures from their normals (missing = normal).
+5.  **Run the 225 models**, and at leads 3-5 average with the 225 Step 5 models.
+6.  **Write** 2,700 forecasts: 15 airports × 3 temperatures × 12 months × 5 days. It takes about 5 seconds.
