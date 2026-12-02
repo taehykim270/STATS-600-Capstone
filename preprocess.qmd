@@ -471,3 +471,87 @@ weather_clean <- weather_clean |>
   ) |>
   select(-dew_bad)
 ```
+
+# 5. Max/Mean/Min.Humidity
+
+**What it is.** Daily max, mean and min relative humidity (%).
+
+**What we found.**
+
+- **Humidity 0% is a fake value.** 56 rows have all three columns at 0 (mostly FSD and SUX, 20 rows each). On those days temperature and dew point look normal: for example CMI 2014-08-02 has temperature 70°F and dew point 60°F, which means humidity around 70%, not 0%. Two more rows have only Min = 0 (LGA 2011-08-02 in an August New York summer, and TUS 2014-04-10).
+- Real low values do exist: 1-3% at desert airports (LAS, TUS, PHX, ELP). So the rule should catch exactly 0, not "very low".
+- **Min ≤ Mean ≤ Max is broken on 12 rows.** Most of them are FSD/SUX with Min = 99% (for example 93 / 63 / 99).
+- Max = 100% is very common (fog, rain), which is normal.
+- **IND 2005-06-09 to 2005-06-12: humidity about 20% on humid days.** The days before and after read normally (Max 87-100%, Mean 65-81%). On these 4 days, Max humidity is 22-28% and Mean is 18-23%, while the dew point (66-69°F) is close to the temperature (70-81°F), which means humidity around 70-95%. To look for more cases like this, we computed the humidity implied by each day's Mean temperature and Mean dew point and compared it with the reported **Max** humidity, which should not be far below it. Only these 4 rows are more than 35 points below; the next largest gap is about 30.
+
+**Decision.** If Min = 0 or the order is broken, set all three columns to `NA` (70 rows). The same for the 4 IND days, from a hand-made list (74 rows in total).
+
+**Other options.** *Recompute humidity from temperature and dew point:* tempting, but the daily Mean temperature and Mean dew point are not computed the same way, so the result wouldn't match the reported Mean humidity. We left humidity as reported.
+
+```{r}
+# Humidity 0 while temperature and dew point look normal
+weather_clean |>
+  filter(Min.Humidity == 0) |>
+  select(date, airport, Max.Humidity, Mean.Humidity, Min.Humidity,
+         Mean.TemperatureF, Mean.DewPointF) |>
+  head(10)
+
+weather_clean |>
+  filter(Min.Humidity == 0) |>
+  count(all_three_zero = Max.Humidity == 0)
+
+# Very low but real values come from desert airports
+weather_clean |>
+  filter(Min.Humidity %in% 1:3) |>
+  count(airport, sort = TRUE) |>
+  head(5)
+
+# Order broken
+weather_clean |>
+  filter(Min.Humidity > Mean.Humidity | Mean.Humidity > Max.Humidity) |>
+  select(date, airport, Max.Humidity, Mean.Humidity, Min.Humidity)
+```
+
+```{r}
+# Max humidity far below the humidity implied by Mean temperature and Mean dew point.
+# Implied humidity = 100 * e(dew point) / e(temperature), where e() is the vapour pressure
+# (Magnus formula, temperatures in Celsius); capped at 100.
+vapour <- \(f) { c <- (f - 32) / 1.8; exp(17.625 * c / (243.04 + c)) }
+
+hum_gap <- weather_clean |>
+  filter(Min.Humidity > 0, Min.Humidity <= Mean.Humidity, Mean.Humidity <= Max.Humidity) |>
+  mutate(implied = pmin(100, 100 * vapour(Mean.DewPointF) / vapour(Mean.TemperatureF)),
+         gap = implied - Max.Humidity)
+
+hum_gap |>
+  count(gap = cut(gap, c(-Inf, 0, 10, 20, 30, 35, Inf)))
+
+hum_gap |>
+  filter(gap > 20) |>
+  arrange(desc(gap)) |>
+  select(date, airport, Mean.TemperatureF, Mean.DewPointF,
+         Max.Humidity, Mean.Humidity, Min.Humidity, implied)
+
+# The IND block and the days around it
+weather_clean |>
+  filter(airport == "IND", date >= as.Date("2005-06-07"), date <= as.Date("2005-06-14")) |>
+  select(date, Mean.TemperatureF, Mean.DewPointF, Max.Humidity, Mean.Humidity, Min.Humidity)
+```
+
+```{r}
+hum_cols <- c("Max.Humidity", "Mean.Humidity", "Min.Humidity")
+
+# Humidity about 20% on humid days (format: "airport date")
+hum_known_errors <- paste("IND", c("2005-06-09", "2005-06-10", "2005-06-11", "2005-06-12"))
+
+weather_clean <- weather_clean |>
+  mutate(
+    # Humidity 0% is a placeholder for missing; also check Min <= Mean <= Max
+    hum_bad = Min.Humidity == 0 |
+      Min.Humidity > Mean.Humidity |
+      Mean.Humidity > Max.Humidity |
+      paste(airport, date) %in% hum_known_errors,
+    across(all_of(hum_cols), \(x) replace(x, hum_bad %in% TRUE, NA))
+  ) |>
+  select(-hum_bad)
+```
