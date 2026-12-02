@@ -449,4 +449,66 @@ lambda_plot <- ggplot(s5$lambda_path, aes(lambda, mse, colour = method)) +
   theme_slides
 save_figure(lambda_plot, "step5_lambda", width = 4.4, height = 3.2)
 
+# 18. Step 7: departure target, gain by lead for the two ways of fitting the normal
+s7 <- readRDS(file.path(results_dir, "step7.rds"))
+dep_gain <- bind_rows(mutate(s7$check_all, normal = "Normal fitted on all years (leak)"),
+                      mutate(s7$check, normal = "Normal fitted inside each fold")) |>
+  filter(lead != "All") |>
+  mutate(lead = as.integer(lead),
+         normal = factor(normal, levels = c("Normal fitted on all years (leak)", "Normal fitted inside each fold")))
+dep_plot <- ggplot(dep_gain, aes(lead, gain, colour = normal)) +
+  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_errorbar(aes(ymin = gain - 2 * se, ymax = gain + 2 * se), width = 0.15, linewidth = 0.7,
+                position = position_dodge(width = 0.3)) +
+  geom_point(size = 2.6, position = position_dodge(width = 0.3)) +
+  scale_colour_manual(values = c("Normal fitted on all years (leak)" = "#f47230",
+                                 "Normal fitted inside each fold" = accent), name = NULL) +
+  labs(x = "Lead (days ahead)", y = "Gain over current model (± 2 SE)") +
+  theme_slides +
+  theme(legend.direction = "vertical")
+save_figure(dep_plot, "step7_departure", width = 3.9, height = 3.3)
+
+# 19. The whole story: MSE after each step -----------------------------------
+s7a <- readRDS(file.path(results_dir, "step7_average.rds"))
+story_cells <- list(
+  "1. Baseline"           = filter(s1$cells, method == "Baseline regression"),
+  "2. Season"             = filter(s2$cells, method == "M4"),
+  "3. Local\nweather"     = filter(s3$cells, method == s3$step3_final),
+  "4. Other\nairports"    = filter(s4$cells, method == s4$step4_final),
+  "5. Penalized"          = filter(s5$cells, method == s5$best_method),
+  "7. Refinements"        = filter(s7a$cells, method == "Final model"))
+story <- bind_rows(lapply(names(story_cells), \(st) {
+  sc <- score(story_cells[[st]])
+  tibble(step = st, `All start days` = sc$mse, `Day 15` = sc$mse_day15)
+})) |>
+  tidyr::pivot_longer(-step, names_to = "score", values_to = "mse") |>
+  mutate(step = factor(step, levels = names(story_cells)))
+story_plot <- ggplot(story, aes(step, mse, colour = score, group = score)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.6) +
+  geom_text(data = filter(story, score == "All start days"), aes(label = sprintf("%.1f", mse)),
+            vjust = -1.1, hjust = -0.1, size = 3.4, show.legend = FALSE) +
+  geom_text(data = filter(story, score == "Day 15"), aes(label = sprintf("%.1f", mse)),
+            vjust = 2, hjust = 1.1, size = 3.4, show.legend = FALSE) +
+  scale_colour_manual(values = c("All start days" = accent, "Day 15" = "#f47230"), name = NULL) +
+  scale_y_continuous(limits = c(30, 60)) +
+  labs(x = NULL, y = "MSE (°F²)") +
+  theme_slides +
+  theme(panel.grid.major.x = element_blank())
+save_figure(story_plot, "story_mse", height = 3.1)
+
+# 20. Final model: day-15 MSE in each held-out year ---------------------------
+final_year <- score(filter(s7a$cells, method == "Final model"), year)
+final_all  <- score(filter(s7a$cells, method == "Final model"))
+year_plot <- ggplot(final_year, aes(factor(year), mse_day15)) +
+  geom_col(fill = accent, width = 0.65) +
+  geom_hline(yintercept = final_all$mse_day15, colour = ink, linetype = "dashed", linewidth = 0.5) +
+  annotate("text", x = 0.6, y = final_all$mse_day15 + 1.6, hjust = 0, size = 3.4, colour = ink,
+           label = sprintf("%.1f", final_all$mse_day15)) +
+  scale_x_discrete(labels = \(y) paste0("'", substr(y, 3, 4))) +
+  labs(x = NULL, y = "Day-15 MSE (°F²)") +
+  theme_slides +
+  theme(panel.grid.major.x = element_blank())
+save_figure(year_plot, "final_years", width = 3.6, height = 3.0)
+
 cat("Figures saved in figures/\n")

@@ -65,6 +65,21 @@ scheme6 <- \(sch) {
        gain = fmt(r$gain), se = fmt(r$se), years = paste(r$years_improved, "/", length(unique(cells$year))))
 }
 sch_l <- scheme6("LOYO"); sch_f <- scheme6("Forward"); sch_b <- scheme6("Backward")
+s7   <- readRDS(file.path(results_dir, "step7.rds"))
+s7i  <- readRDS(file.path(results_dir, "step7_inputs.rds"))
+s7w  <- readRDS(file.path(results_dir, "step7_weather.rds"))
+s7a  <- readRDS(file.path(results_dir, "step7_average.rds"))
+s7m  <- readRDS(file.path(results_dir, "step7_missing.rds"))
+g7   <- \(tab, l = "All") tab[tab$lead == l, ]
+w7   <- \(grp, l = "All in group") s7w$check[s7w$check$group == grp & s7w$check$lead == l, ]
+a7   <- \(grp) s7a$check[s7a$check$group == grp & s7a$check$lead == "All in group", ]
+a15  <- \(grp) s7a$day15[s7a$day15$group == grp, ]
+m7   <- \(pat, rule) s7m$table[s7m$table$pattern == pat & s7m$table$rule == rule, ]
+fin7 <- filter(s7a$cells, method == "Final model")
+fin7_all  <- score(fin7)
+fin7_lead <- score(fin7, lead)
+fin7_year <- score(fin7, year)
+pm   <- \(r) paste0(fmt(r$gain), " ± ", fmt(r$se))
 ```
 
 # Data and cleaning
@@ -522,3 +537,105 @@ So far every fold trained on all other years, earlier and later. The validation 
 
 -   **The model after Step 6:** the Step 5 elastic net, refitted on all ten years.
 -   **Next (Step 7): refinements.** A different target (departure from normal), a richer set of weather inputs from other airports, and averaging two models.
+
+# Step 7: Refinements
+
+## Four refinements, each tested with our rule
+
+| Refinement                                                  | Result (gain ± SE)                | Decision            |
+|-------------------------------------------------------------|-----------------------------------|---------------------|
+| A different target: the departure from normal | `r pm(g7(s7$check))` | tie: not used |
+| More weather from other airports, leads 1-2 | `r pm(w7("Leads 1-2"))`, `r w7("Leads 1-2")$years_improved` of 10 years | **kept** |
+| \ \ \ \ same, leads 3-5 | `r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years | **kept** (just) |
+| Average two models, leads 3-5 | `r pm(a7("Leads 3-5"))`, `r a7("Leads 3-5")$years_improved` of 10 years | **kept** |
+| \ \ \ \ same, leads 1-2 | `r pm(a7("Leads 1-2"))` | not used |
+| Fill rule for missing temperatures | depends on the gap | in `predict.R` |
+
+-   Each gain is measured against the model before it, on the same forecasts (all start days).
+
+## A different target: the departure from normal
+
+:::: {.columns}
+::: {.column width="47%"}
+![](figures/step7_departure.pdf)
+:::
+::: {.column width="53%"}
+-   **Idea:** forecast temperature minus the airport's normal for that day, then add the normal back. A strong penalty then pulls the forecast toward the normal.
+-   **Fitted on all years, the normal "saw" the held-out year:** a false gain of `r fmt(g7(s7$check_all)$gain)`, growing with the lead (the forecast leans more on the normal at long leads).
+-   **Fitted inside each fold: no gain** (`r pm(g7(s7$check))`). Tie, so we keep the simpler target.
+-   **Lesson:** anything fitted on data, even a seasonal curve, belongs inside the fold. Our input curves pass this check (gain about 0.0001).
+:::
+::::
+
+## More weather fields from other airports
+
+\small
+
+| Lead | Fields (each as departure from normal + 1-day change) | Airports |
+|------|-------------------------------------------------------------|--------------------------|
+| 1 | moisture, pressure and wind, sky, rain and events (27 fields) | within 1,500 km |
+| 2 | moisture, pressure and wind, sky (17 fields) | within 3,000 km |
+| 3-4 | moisture, pressure and wind (13 fields) | all 98 |
+| 5 | moisture, pressure and wind, sky (17 fields) | all 98 |
+
+\normalsize
+
+-   Added to the Step 5 inputs: up to about `r big(max(s7w$n_inputs$n))` inputs per model, so the penalty is essential. Each lead group gets its own $\lambda$.
+-   **Leads 1-2: a large, clear gain:** `r fmt(w7("Leads 1-2", "1")$gain)` at lead 1, `r fmt(w7("Leads 1-2", "2")$gain)` at lead 2, in 10 of 10 years. Weather coming in (moisture, wind, cloud nearby) says a lot about tomorrow.
+-   **Leads 3-5: small** (`r pm(w7("Leads 3-5"))`, `r w7("Leads 3-5")$years_improved` of 10 years). It passes, but only just.
+
+## Averaging two models
+
+-   At leads 3-5 the more-weather model and the Step 5 model are about equally good, but their errors differ. **The average of two such forecasts is often better than either.**
+-   We test the simple average (weights ½ and ½, not tuned) against the more-weather model, for each lead group.
+-   **Leads 3-5: better,** `r pm(a7("Leads 3-5"))`, in `r a7("Leads 3-5")$years_improved` of 10 years. On day-15 start days: `r pm(a15("Leads 3-5"))`.
+-   **Leads 1-2: worse** (`r fmt(a7("Leads 1-2")$gain)`): one model is clearly better there, so averaging only dilutes it.
+-   **Honest note:** this test was added after seeing the weak lead 3-5 result. The weights are fixed, which keeps the extra optimism small.
+
+## Missing temperatures in the validation data
+
+The model needs all 15 past days at the target airport. **Test:** in every held-out window, hide some days, fill them by each rule, and compare (MSE, all start days):
+
+\small
+
+| Hidden days | Carry last value | Normal | Halfway | Straight line |
+|-------------------------|-----:|-----:|-----:|-----:|
+| Last 1 day | **`r fmt(m7("End, 1 day", "carry")$mse)`** | `r fmt(m7("End, 1 day", "normal")$mse)` | `r fmt(m7("End, 1 day", "half")$mse)` | |
+| Last 2 days | `r fmt(m7("End, 2 days", "carry")$mse)` | `r fmt(m7("End, 2 days", "normal")$mse)` | **`r fmt(m7("End, 2 days", "half")$mse)`** | |
+| Last 5 days | `r fmt(m7("End, 5 days", "carry")$mse)` | `r fmt(m7("End, 5 days", "normal")$mse)` | **`r fmt(m7("End, 5 days", "half")$mse)`** | |
+| 5 days inside the window | | `r fmt(m7("Inside, 5 days", "normal")$mse)` | | **`r fmt(m7("Inside, 5 days", "line")$mse)`** |
+
+\normalsize
+
+-   With no hidden days: `r fmt(s7m$no_missing[["mse"]])`. "Halfway" = between the last observed value and the normal.
+-   **Rule in `predict.R`:** straight line inside a gap; carry one missing day at the end; halfway for two or more.
+
+## The whole story
+
+![](figures/story_mse.pdf){width=88%}
+
+-   **The biggest steps:** knowing the date (Step 2) and other airports (Step 4). Each later step adds less.
+-   Step 6 was a set of checks and changed nothing.
+
+## Final model and expected MSE
+
+:::: {.columns}
+::: {.column width="42%"}
+![](figures/final_years.pdf)
+
+\centering \footnotesize Day-15 MSE of each held-out year
+:::
+::: {.column width="58%"}
+\small
+
+| Lead | 1 | 2 | 3 | 4 | 5 |
+|------|----:|----:|----:|----:|----:|
+| MSE | `r fmt(fin7_lead$mse[1], 1)` | `r fmt(fin7_lead$mse[2], 1)` | `r fmt(fin7_lead$mse[3], 1)` | `r fmt(fin7_lead$mse[4], 1)` | `r fmt(fin7_lead$mse[5], 1)` |
+
+\normalsize
+
+-   **Final model:** one elastic net per airport, type and lead, with more weather from other airports, averaged with the Step 5 model at leads 3-5.
+-   **Expected validation MSE: about `r fmt(fin7_all$mse_day15, 1)`** (day-15). Single years: `r fmt(min(fin7_year$mse_day15), 1)` to `r fmt(max(fin7_year$mse_day15), 1)`.
+-   Slightly optimistic: the design and $\lambda$ were chosen on the same folds.
+:::
+::::
