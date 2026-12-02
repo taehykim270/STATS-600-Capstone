@@ -81,3 +81,94 @@ run_cv <- function(forecast_year) {
     forecast_year(train = training_origins(y), test = origins$origin[origins$year == y])
   }))
 }
+
+# ---------------------------------------------------------------------------
+# Steps 1-2: model rows, baseline and seasonal formulas
+# ---------------------------------------------------------------------------
+
+lag_cols <- paste0("lag", 0:14)
+
+# One row per forecast, with its 15 inputs (dropped if any input day is missing)
+# and the seasonal terms of the target day
+build_model_rows <- function() {
+  truth |>
+    inner_join(inputs, by = c("origin", "airport", "target")) |>
+    filter(if_all(all_of(lag_cols), \(x) !is.na(x))) |>
+    mutate(day_of_year   = as.integer(format(origin + lead, "%j")),
+           sin1 = sin(omega * day_of_year),     cos1 = cos(omega * day_of_year),
+           sin2 = sin(2 * omega * day_of_year), cos2 = cos(2 * omega * day_of_year),
+           month_cluster = format(origin, "%Y-%m"))
+}
+
+# One OLS model per temperature type and lead, for run_cv()
+lm_forecaster <- function(formula, name, data) {
+  function(train, test) {
+    train_rows <- filter(data, origin %in% train)
+    test_rows  <- filter(data, origin %in% test)
+    bind_rows(lapply(split(test_rows, list(test_rows$target, test_rows$lead)), function(te) {
+      tr  <- filter(train_rows, target == te$target[1], lead == te$lead[1])
+      fit <- lm(formula, data = tr)
+      te |>
+        transmute(origin, airport, target, lead, year, month, day15, actual,
+                  pred = predict(fit, newdata = te), method = name)
+    }))
+  }
+}
+
+mlr_formula <- reformulate(lag_cols, response = "actual")
+season_formulas <- list(
+  M0 = mlr_formula,
+  M1 = update(mlr_formula, . ~ . + sin1 + cos1),
+  M2 = update(mlr_formula, . ~ . + sin1 + cos1 + sin2 + cos2),
+  M3 = update(mlr_formula, . ~ . + sin1 + cos1 + airport + airport:(sin1 + cos1)),
+  M4 = update(mlr_formula, . ~ . + sin1 + cos1 + sin2 + cos2 +
+                airport + airport:(sin1 + cos1 + sin2 + cos2))
+)
+
+add_terms <- function(formula, new_terms) {
+  update(formula, reformulate(c(".", new_terms), response = "."))
+}
+
+# The same OLS fit as lm(), computed with the normal equations: X'X and X'y are
+# computed once per temperature type and lead, and each fold subtracts its
+# held-out year and gap. Exactly collinear columns are dropped, as lm() does.
+#   daily_extra: function of the held-out year returning columns with one row per
+#                date that change from fold to fold (national components, Step 4)
+#   years, train_fun: which years are held out and which start days each trains on (Step 6)
+run_cv_ols <- function(formula, name, data, daily_extra = NULL,
+                       years = cv_years, train_fun = training_origins) {
+  rhs <- delete.response(terms(formula))
+  bind_rows(lapply(split(data, list(data$target, data$lead), drop = TRUE), \(g) {
+    g   <- filter(g, !is.na(actual))
+    y   <- g$actual
+    X   <- model.matrix(rhs, g)
+    qx  <- qr(X)
+    X   <- X[, sort(qx$pivot[seq_len(qx$rank)]), drop = FALSE]
+    XtX <- crossprod(X)
+    Xty <- crossprod(X, y)
+    bind_rows(lapply(years, \(yr) {
+      out  <- !(g$origin %in% train_fun(yr))
+      test <- g$year == yr
+      A    <- XtX - crossprod(X[out, , drop = FALSE])
+      b    <- Xty - crossprod(X[out, , drop = FALSE], y[out])
+      if (is.null(daily_extra)) {
+        pred <- drop(X[test, , drop = FALSE] %*% solve(A, b))
+      } else {
+        # Daily columns are the same for every airport on a date, so their
+        # cross-products can be built from daily sums
+        P   <- daily_extra(yr)
+        day <- match(g$origin, all_dates)
+        tr  <- !out
+        Xs  <- rowsum(X[tr, , drop = FALSE], day[tr])
+        Pd  <- P[as.integer(rownames(Xs)), , drop = FALSE]
+        nd  <- drop(rowsum(rep(1, sum(tr)), day[tr]))
+        XtP <- crossprod(Xs, Pd)
+        A   <- rbind(cbind(A, XtP), cbind(t(XtP), crossprod(Pd * sqrt(nd))))
+        b   <- c(b, crossprod(Pd, rowsum(y[tr], day[tr])))
+        pred <- drop(cbind(X[test, , drop = FALSE], P[day[test], , drop = FALSE]) %*% solve(A, b))
+      }
+      transmute(g[test, ], origin, airport, target, lead, year, month, day15, actual,
+                pred = pred, method = name)
+    }))
+  }))
+}
