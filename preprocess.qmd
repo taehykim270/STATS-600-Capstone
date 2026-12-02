@@ -111,7 +111,7 @@ weather_clean |>
 # Precipitation was still recorded during the NA blocks
 weather_clean |>
   filter(is.na(Events)) |>
-  summarise(
+  summarize(
     wet_days   = sum(!(PrecipitationIn %in% c("0", "0.00", "T", "")) & !is.na(PrecipitationIn)),
     trace_days = sum(PrecipitationIn == "T", na.rm = TRUE)
   )
@@ -182,7 +182,7 @@ precip_check |>
 precip_check |>
   filter(airport == "MYR") |>
   group_by(year) |>
-  summarise(
+  summarize(
     dry     = sum(amount == 0, na.rm = TRUE),
     trace   = sum(PrecipitationIn == "T", na.rm = TRUE),
     wet     = sum(amount > 0, na.rm = TRUE),
@@ -194,7 +194,7 @@ precip_check |>
 # LCK: zero wet days but many rain/snow events
 precip_check |>
   group_by(airport) |>
-  summarise(
+  summarize(
     wet_or_trace_days    = sum(amount > 0 | PrecipitationIn == "T", na.rm = TRUE),
     rain_snow_event_days = sum(ev_rain | ev_snow, na.rm = TRUE)
   ) |>
@@ -216,19 +216,19 @@ precip_check |>
 precip_check |>
   filter(airport == "RAP") |>
   group_by(year) |>
-  summarise(total = sum(amount, na.rm = TRUE))
+  summarize(total = sum(amount, na.rm = TRUE))
 ```
 
 ```{r}
 # Trace: airport-years with no "T" at all
 trace_by_year <- precip_check |>
   group_by(airport, year) |>
-  summarise(n_trace = sum(PrecipitationIn == "T", na.rm = TRUE), .groups = "drop")
+  summarize(n_trace = sum(PrecipitationIn == "T", na.rm = TRUE), .groups = "drop")
 
 trace_by_year |>
   filter(n_trace == 0) |>
   group_by(airport) |>
-  summarise(years_without_T = paste(year, collapse = ", "))
+  summarize(years_without_T = paste(year, collapse = ", "))
 
 # Smallest number of T days among the other airport-years (clear gap from 0)
 trace_by_year |>
@@ -240,7 +240,7 @@ trace_by_year |>
 precip_check |>
   filter(PrecipitationIn %in% c("0.00", "0", "T")) |>
   group_by(code = PrecipitationIn) |>
-  summarise(days = n(),
+  summarize(days = n(),
             share_with_rain_or_snow_event = mean(ev_rain | ev_snow, na.rm = TRUE))
 ```
 
@@ -314,7 +314,7 @@ weather_clean |>
 # (b) Mean is (almost) the average of Max and Min
 weather_clean |>
   filter(Max.TemperatureF < 1000, Min.TemperatureF < 1000) |>
-  summarise(share_within_1F = mean(
+  summarize(share_within_1F = mean(
     abs(Mean.TemperatureF - (Max.TemperatureF + Min.TemperatureF) / 2) <= 1,
     na.rm = TRUE
   ))
@@ -365,7 +365,7 @@ temp_gap |>
   arrange(desc(abs(gap))) |>
   select(date, airport, Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF, gap)
 
-# (h) Sudden jumps in Max: at least 25F away from both neighbours, in the same direction.
+# (h) Sudden jumps in Max: at least 25F away from both neighbors, in the same direction.
 #     Most happen on days when another airport also changed by 15F or more the same way (fronts).
 temp_change <- weather_clean |>
   filter(Max.TemperatureF <= 120) |>
@@ -384,7 +384,7 @@ jumps |>
                                      sign(temp_change$change_in) == sign(change_in) &
                                      abs(temp_change$change_in) >= 15, na.rm = TRUE)) |>
   ungroup() |>
-  summarise(jump_days = n(), share_with_other_airport = mean(other_airport_moved))
+  summarize(jump_days = n(), share_with_other_airport = mean(other_airport_moved))
 ```
 
 ```{r}
@@ -514,13 +514,13 @@ weather_clean |>
 
 ```{r}
 # Max humidity far below the humidity implied by Mean temperature and Mean dew point.
-# Implied humidity = 100 * e(dew point) / e(temperature), where e() is the vapour pressure
+# Implied humidity = 100 * e(dew point) / e(temperature), where e() is the vapor pressure
 # (Magnus formula, temperatures in Celsius); capped at 100.
-vapour <- \(f) { c <- (f - 32) / 1.8; exp(17.625 * c / (243.04 + c)) }
+vapor <- \(f) { c <- (f - 32) / 1.8; exp(17.625 * c / (243.04 + c)) }
 
 hum_gap <- weather_clean |>
   filter(Min.Humidity > 0, Min.Humidity <= Mean.Humidity, Mean.Humidity <= Max.Humidity) |>
-  mutate(implied = pmin(100, 100 * vapour(Mean.DewPointF) / vapour(Mean.TemperatureF)),
+  mutate(implied = pmin(100, 100 * vapor(Mean.DewPointF) / vapor(Mean.TemperatureF)),
          gap = implied - Max.Humidity)
 
 hum_gap |>
@@ -593,7 +593,7 @@ slp_check <- weather_clean |>
 
 # Normal size of up / down
 slp_check |>
-  summarise(up_99.9pct   = quantile(up, 0.999, na.rm = TRUE),
+  summarize(up_99.9pct   = quantile(up, 0.999, na.rm = TRUE),
             down_99.9pct = quantile(down, 0.999, na.rm = TRUE))
 
 # Days where one side is far from the mean (one-sided = error, two-sided = storm)
@@ -603,7 +603,7 @@ slp_check |>
          Min.Sea.Level.PressureIn, up, down) |>
   arrange(date)
 
-# One-day spikes in the Mean: the largest jump away from both neighbours stays below 0.8
+# One-day spikes in the Mean: the largest jump away from both neighbors stays below 0.8
 slp_check |>
   arrange(airport, date) |>
   group_by(airport) |>
@@ -611,7 +611,7 @@ slp_check |>
          change_out = Mean.Sea.Level.PressureIn - lead(Mean.Sea.Level.PressureIn)) |>
   ungroup() |>
   filter(sign(change_in) == sign(change_out)) |>
-  summarise(largest_spike = max(pmin(abs(change_in), abs(change_out))))
+  summarize(largest_spike = max(pmin(abs(change_in), abs(change_out))))
 
 # AMA 2005-05-23 and CHS 2009-06-23: both sides far from the Mean, on calm days
 slp_check |>
@@ -664,16 +664,16 @@ weather_clean |>
 
 # Share of values exactly at 10
 weather_clean |>
-  summarise(across(all_of(vis_cols), \(x) mean(x == 10, na.rm = TRUE)))
+  summarize(across(all_of(vis_cols), \(x) mean(x == 10, na.rm = TRUE)))
 
 # Visibility 0 usually comes with fog
 weather_clean |>
   filter(Min.VisibilityMiles == 0) |>
-  summarise(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
+  summarize(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
 
 weather_clean |>
   filter(Max.VisibilityMiles == 0) |>
-  summarise(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
+  summarize(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
 ```
 
 ```{r}
@@ -762,12 +762,12 @@ weather_clean <- weather_clean |>
 # NA share by year
 weather_clean |>
   group_by(year = format(date, "%Y")) |>
-  summarise(share_NA = mean(is.na(Max.Gust.SpeedMPH)))
+  summarize(share_NA = mean(is.na(Max.Gust.SpeedMPH)))
 
 # NA days are calmer, but Max wind is still recorded
 weather_clean |>
   group_by(gust_missing = is.na(Max.Gust.SpeedMPH)) |>
-  summarise(days = n(),
+  summarize(days = n(),
             median_max_wind = median(Max.Wind.SpeedMPH, na.rm = TRUE),
             max_wind_also_NA = sum(is.na(Max.Wind.SpeedMPH)))
 
@@ -811,7 +811,7 @@ weather_clean |> count(CloudCover)
 # Share of 0 differs a lot by airport
 cloud_zero <- weather_clean |>
   group_by(airport) |>
-  summarise(share_zero = mean(CloudCover == 0, na.rm = TRUE)) |>
+  summarize(share_zero = mean(CloudCover == 0, na.rm = TRUE)) |>
   arrange(desc(share_zero))
 head(cloud_zero, 3)
 tail(cloud_zero, 3)
@@ -850,7 +850,7 @@ weather_clean |>
 # -1 days are not calm days
 weather_clean |>
   group_by(dir_is_minus1 = WindDirDegrees == -1) |>
-  summarise(days = n(),
+  summarize(days = n(),
             median_mean_wind = median(Mean.Wind.SpeedMPH, na.rm = TRUE))
 
 # Fully calm days: direction is usually -1
@@ -918,7 +918,7 @@ nrow(na.omit(weather_clean))
 weather_clean |>
   filter(airport %in% target_airports) |>
   group_by(airport) |>
-  summarise(temp_NA_days = sum(is.na(Mean.TemperatureF))) |>
+  summarize(temp_NA_days = sum(is.na(Mean.TemperatureF))) |>
   filter(temp_NA_days > 0)
 ```
 

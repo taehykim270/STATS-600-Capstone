@@ -47,7 +47,7 @@ wald3 <- step3_rows |>
   bind_rows()
 
 results <- results |>
-  left_join(wald3 |> group_by(block) |> summarise(n_sig = sum(p < 0.05), p_max = max(p)), by = "block")
+  left_join(wald3 |> group_by(block) |> summarize(n_sig = sum(p < 0.05), p_max = max(p)), by = "block")
 
 saveRDS(list(cells = cells, results = results,
              rows_before = built$rows_before, rows_after = nrow(step3_rows),

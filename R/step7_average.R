@@ -37,7 +37,7 @@ day15 <- bind_rows(lapply(names(groups), \(gname) {
   y <- cells |>
     filter(lead %in% groups[[gname]]) |>
     group_by(method, year) |>
-    summarise(mse = sum(sse15) / sum(n15), .groups = "drop") |>
+    summarize(mse = sum(sse15) / sum(n15), .groups = "drop") |>
     pivot_wider(names_from = method, values_from = mse)
   g <- y$`More weather` - y$Average
   tibble(group = gname, gain = mean(g), se = sd(g) / sqrt(length(g)), years_better = sum(g > 0))

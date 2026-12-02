@@ -88,7 +88,7 @@ order_check <- compare(make_cells(bind_rows(to_long(triplets, "As forecast"), to
                        "As forecast", "Fixed at leads 3-5")
 order_by_lead <- tibble(lead = triplets$lead, bad = bad) |>
   group_by(lead) |>
-  summarise(out_of_order = sum(bad), triplets = n())
+  summarize(out_of_order = sum(bad), triplets = n())
 rm(final_fc, triplets, fixed); invisible(gc())
 
 # Final model on all ten years (only if the departure model wins)

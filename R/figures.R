@@ -14,7 +14,7 @@ results_dir <- "results"
 target_airports <- c("ABQ", "ATL", "BOS", "DEN", "DFW", "DLH", "DTW", "EYW",
                      "IAD", "LAN", "LAX", "SEA", "SFO", "SLC", "TVC")
 
-# Colours and theme shared by all figures
+# Colors and theme shared by all figures
 ink    <- "#191919"   # main text
 ink2   <- "#666666"   # secondary text, axes
 rule   <- "#e5e5e5"   # grid lines, map borders
@@ -22,10 +22,10 @@ accent <- "#257de0"   # the series we want the eye on
 muted  <- "#9c9c9c"   # everything else
 
 theme_slides <- theme_minimal(base_size = 12) +
-  theme(text = element_text(colour = ink),
-        axis.text = element_text(colour = ink2),
+  theme(text = element_text(color = ink),
+        axis.text = element_text(color = ink2),
         panel.grid.minor = element_blank(),
-        panel.grid.major = element_line(colour = rule, linewidth = 0.3),
+        panel.grid.major = element_line(color = rule, linewidth = 0.3),
         legend.position = "top",
         legend.justification = "left",
         plot.title.position = "plot")
@@ -45,20 +45,20 @@ airports <- coords |>
 
 map_plot <- ggplot() +
   geom_polygon(data = states, aes(long, lat, group = group),
-               fill = "white", colour = rule, linewidth = 0.3) +
+               fill = "white", color = rule, linewidth = 0.3) +
   geom_point(data = filter(airports, role != "Target airport (15)"),
-             aes(lon, lat, colour = role), size = 1.6) +
+             aes(lon, lat, color = role), size = 1.6) +
   geom_point(data = filter(airports, role == "Target airport (15)"),
-             aes(lon, lat, colour = role), size = 2.6) +
+             aes(lon, lat, color = role), size = 2.6) +
   geom_text(data = filter(airports, role == "Target airport (15)"),
             aes(lon, lat, label = code, hjust = hjust, vjust = vjust),
-            size = 3.3, colour = ink, fontface = "bold") +
-  scale_colour_manual(values = c("Target airport (15)" = accent, "Other airport (83)" = muted),
+            size = 3.3, color = ink, fontface = "bold") +
+  scale_color_manual(values = c("Target airport (15)" = accent, "Other airport (83)" = muted),
                       breaks = c("Target airport (15)", "Other airport (83)"), name = NULL) +
   coord_quickmap() +
   theme_void(base_size = 12) +
   theme(legend.position = "top", legend.justification = "left",
-        text = element_text(colour = ink))
+        text = element_text(color = ink))
 save_figure(map_plot, "airports_map")
 
 # 2. Real or error: two sudden temperature changes (raw data) -----------------
@@ -76,13 +76,13 @@ flg <- bind_rows(
 flg_bad <- filter(flg, series == "Min", date == as.Date("2006-06-07"))
 
 error_plot <- ggplot(flg, aes(date, value, group = series)) +
-  geom_line(colour = muted, linewidth = 0.8) +
-  geom_point(colour = muted, size = 1.6) +
-  geom_point(data = flg_bad, colour = accent, fill = "white", shape = 21, stroke = 1.2, size = 3) +
+  geom_line(color = muted, linewidth = 0.8) +
+  geom_point(color = muted, size = 1.6) +
+  geom_point(data = flg_bad, color = accent, fill = "white", shape = 21, stroke = 1.2, size = 3) +
   annotate("text", x = flg_bad$date + 0.4, y = flg_bad$value,
-           label = "Min 19°F: error", hjust = 0, size = 3.6, colour = ink) +
+           label = "Min 19°F: error", hjust = 0, size = 3.6, color = ink) +
   annotate("text", x = as.Date("2006-06-01"), y = c(88, 58), label = c("Max", "Min"),
-           hjust = 0, size = 3.6, colour = ink2) +
+           hjust = 0, size = 3.6, color = ink2) +
   scale_x_date(date_breaks = "4 days", date_labels = "%b %d") +
   scale_y_continuous(limits = c(15, 95)) +
   labs(x = NULL, y = "Temperature (°F)", subtitle = "Error: FLG, June 2006") +
@@ -91,19 +91,19 @@ error_plot <- ggplot(flg, aes(date, value, group = series)) +
 # (b) Real: a one-day warm spike at three nearby Michigan airports (a front)
 michigan <- bind_rows(lapply(c("LAN", "GRR", "FNT"), \(a)
   mutate(raw_series(a, "Max.TemperatureF", "2008-04-06", "2008-04-16"), airport = a)))
-real_plot <- ggplot(michigan, aes(date, value, colour = airport)) +
+real_plot <- ggplot(michigan, aes(date, value, color = airport)) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 1.6) +
   annotate("text", x = as.Date("2008-04-11"), y = 82, label = "same day at all three",
-           size = 3.6, colour = ink) +
-  scale_colour_manual(values = c(LAN = "#257de0", GRR = "#f47230", FNT = "#00b894"),
+           size = 3.6, color = ink) +
+  scale_color_manual(values = c(LAN = "#257de0", GRR = "#f47230", FNT = "#00b894"),
                       breaks = c("LAN", "GRR", "FNT"), name = NULL) +
   scale_x_date(date_breaks = "4 days", date_labels = "%b %d") +
   scale_y_continuous(limits = c(15, 95)) +
   labs(x = NULL, y = NULL, subtitle = "Real: Michigan, April 2008 (Max)") +
   theme_slides +
   theme(legend.position = c(0.02, 0.02), legend.justification = c(0, 0),
-        legend.direction = "horizontal", legend.background = element_rect(fill = "white", colour = NA))
+        legend.direction = "horizontal", legend.background = element_rect(fill = "white", color = NA))
 
 save_figure(patchwork::wrap_plots(error_plot, real_plot, nrow = 1), "real_or_error", height = 2.9)
 
@@ -117,24 +117,24 @@ missing_vars <- c("Temperature" = "Mean.TemperatureF", "Dew point" = "Mean.DewPo
 missing_share <- weather_clean |>
   mutate(year = format(date, "%Y")) |>
   group_by(year) |>
-  summarise(across(all_of(unname(missing_vars)), \(x) 100 * mean(is.na(x)))) |>
+  summarize(across(all_of(unname(missing_vars)), \(x) 100 * mean(is.na(x)))) |>
   tidyr::pivot_longer(-year, names_to = "column", values_to = "pct") |>
   mutate(variable = names(missing_vars)[match(column, missing_vars)])
 # Most-missing variable on top, temperature (the target) at the bottom
 row_order <- missing_share |>
   group_by(variable) |>
-  summarise(total = mean(pct)) |>
+  summarize(total = mean(pct)) |>
   arrange(total) |>
   pull(variable)
 
 missing_plot <- ggplot(missing_share, aes(year, factor(variable, levels = row_order), fill = pct)) +
-  geom_tile(colour = "white", linewidth = 1) +
+  geom_tile(color = "white", linewidth = 1) +
   geom_text(aes(label = if_else(pct < 0.05, "0", sprintf("%.1f", pct)),
-                colour = pct > 10), size = 2.9) +
-  scale_fill_gradientn(colours = c("#ffffff", "#cce3fd", "#6aabf1", "#1b64be", "#0e3d7e"),
+                color = pct > 10), size = 2.9) +
+  scale_fill_gradientn(colors = c("#ffffff", "#cce3fd", "#6aabf1", "#1b64be", "#0e3d7e"),
                        values = c(0, 0.02, 0.15, 0.5, 1), limits = c(0, 21),
                        name = "% missing") +
-  scale_colour_manual(values = c(`FALSE` = ink, `TRUE` = "white"), guide = "none") +
+  scale_color_manual(values = c(`FALSE` = ink, `TRUE` = "white"), guide = "none") +
   scale_x_discrete(labels = \(y) paste0("'", substr(y, 3, 4))) +
   labs(x = NULL, y = NULL) +
   theme_slides +
@@ -153,19 +153,19 @@ window_days <- window_rows |>
                           TRUE ~ "Forecast (leads 1-5)"),
          row = factor(row, levels = rev(window_rows$row)))
 window_plot <- ggplot(window_days, aes(day, row)) +
-  geom_tile(aes(fill = part), colour = "white", linewidth = 0.8, height = 0.7) +
-  geom_tile(data = filter(window_days, day == start), fill = NA, colour = ink,
+  geom_tile(aes(fill = part), color = "white", linewidth = 0.8, height = 0.7) +
+  geom_tile(data = filter(window_days, day == start), fill = NA, color = ink,
             linewidth = 0.6, height = 0.7) +
   geom_text(data = filter(window_days, day > start), aes(label = day - start),
-            size = 3, colour = "white") +
-  annotate("text", x = 15, y = 4.62, label = "start day", size = 3.4, colour = ink, vjust = 0) +
+            size = 3, color = "white") +
+  annotate("text", x = 15, y = 4.62, label = "start day", size = 3.4, color = ink, vjust = 0) +
   scale_fill_manual(values = c("Input (15 days)" = "#c8c8c8", "Forecast (leads 1-5)" = accent),
                     breaks = c("Input (15 days)", "Forecast (leads 1-5)"), name = NULL) +
   scale_x_continuous(breaks = c(1, 5, 10, 15, 20, 25), name = "Day of the month") +
   coord_cartesian(xlim = c(-5, 26), ylim = c(0.6, 4.9), clip = "off") +
   labs(y = NULL) +
   theme_slides +
-  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(color = ink))
 save_figure(window_plot, "score_windows", height = 2.6)
 
 # 5. Scoring: leave one year out, with a 30-day gap (2010 held out) -----------
@@ -176,8 +176,8 @@ cv_days <- tibble(date = seq(as.Date("2008-07-01"), as.Date("2012-06-30"), by = 
          role = factor(role, levels = c("Training", "Gap: not used", "Held out: scored")))
 cv_plot <- ggplot(cv_days, aes(date, 1, fill = role)) +
   geom_tile(height = 0.5) +
-  annotate("text", x = as.Date("2009-11-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 1, colour = ink) +
-  annotate("text", x = as.Date("2011-02-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 0, colour = ink) +
+  annotate("text", x = as.Date("2009-11-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 1, color = ink) +
+  annotate("text", x = as.Date("2011-02-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 0, color = ink) +
   scale_fill_manual(values = c("Training" = "#c8c8c8", "Gap: not used" = "#f2f2f2",
                                "Held out: scored" = accent), name = NULL) +
   scale_x_date(date_breaks = "1 year", date_labels = "Jan %Y") +
@@ -191,15 +191,15 @@ save_figure(cv_plot, "score_cv", height = 1.6)
 s1 <- readRDS(file.path(results_dir, "step1.rds"))
 yearly <- s1$cells |>
   group_by(method, year) |>
-  summarise(`All start days` = sum(sse) / sum(n), `Day 15 only` = sum(sse15) / sum(n15),
+  summarize(`All start days` = sum(sse) / sum(n), `Day 15 only` = sum(sse15) / sum(n15),
             .groups = "drop")
 noise_plot <- yearly |>
   filter(method == "Baseline regression") |>
   tidyr::pivot_longer(c(`All start days`, `Day 15 only`), names_to = "score", values_to = "mse") |>
-  ggplot(aes(year, mse, colour = score)) +
+  ggplot(aes(year, mse, color = score)) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 2) +
-  scale_colour_manual(values = c("All start days" = accent, "Day 15 only" = "#f47230"), name = NULL) +
+  scale_color_manual(values = c("All start days" = accent, "Day 15 only" = "#f47230"), name = NULL) +
   scale_x_continuous(breaks = seq(2005, 2014, 3)) +
   labs(x = NULL, y = "MSE in that year") +
   theme_slides
@@ -212,10 +212,10 @@ pair <- yearly |>
 pair_gain <- pair |>
   tidyr::pivot_wider(names_from = method, values_from = mse) |>
   mutate(gain = `15-day mean` - `Baseline regression`)
-pair_left <- ggplot(pair, aes(year, mse, colour = method)) +
+pair_left <- ggplot(pair, aes(year, mse, color = method)) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 2) +
-  scale_colour_manual(values = c("15-day mean" = muted, "Baseline regression" = accent),
+  scale_color_manual(values = c("15-day mean" = muted, "Baseline regression" = accent),
                       name = NULL) +
   scale_x_continuous(breaks = seq(2005, 2014, 3)) +
   scale_y_continuous(limits = c(45, 75)) +
@@ -223,9 +223,9 @@ pair_left <- ggplot(pair, aes(year, mse, colour = method)) +
   theme_slides
 pair_right <- ggplot(pair_gain, aes(year, gain)) +
   geom_col(fill = accent, width = 0.6) +
-  geom_hline(yintercept = mean(pair_gain$gain), colour = ink, linewidth = 0.5, linetype = "dashed") +
+  geom_hline(yintercept = mean(pair_gain$gain), color = ink, linewidth = 0.5, linetype = "dashed") +
   annotate("text", x = 2014.6, y = mean(pair_gain$gain) + 1.3,
-           label = sprintf("mean %.1f", mean(pair_gain$gain)), hjust = 1, size = 3.4, colour = ink) +
+           label = sprintf("mean %.1f", mean(pair_gain$gain)), hjust = 1, size = 3.4, color = ink) +
   scale_x_continuous(breaks = seq(2005, 2014, 3)) +
   scale_y_continuous(limits = c(0, 15)) +
   labs(x = NULL, y = "Gain (lower MSE)", subtitle = "2. Gain in each year") +
@@ -234,13 +234,13 @@ save_figure(patchwork::wrap_plots(pair_left, pair_right, nrow = 1), "score_compa
 
 # 8. Step 1: MSE by lead for the two rules and the baseline regression ---------
 step1_methods <- c("Persistence", "15-day mean", "Baseline regression")
-step1_colours <- c("Persistence" = "#f47230", "15-day mean" = muted, "Baseline regression" = accent)
+step1_colors <- c("Persistence" = "#f47230", "15-day mean" = muted, "Baseline regression" = accent)
 step1_lead <- score(filter(s1$cells, method %in% step1_methods), lead) |>
   mutate(method = factor(method, levels = step1_methods))
-step1_lead_plot <- ggplot(step1_lead, aes(lead, mse, colour = method)) +
+step1_lead_plot <- ggplot(step1_lead, aes(lead, mse, color = method)) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 2) +
-  scale_colour_manual(values = step1_colours, name = NULL) +
+  scale_color_manual(values = step1_colors, name = NULL) +
   scale_y_continuous(limits = c(0, 100)) +
   labs(x = "Lead (days ahead)", y = "MSE (°F²)") +
   theme_slides +
@@ -252,7 +252,7 @@ step1_weights <- s1$fit_mean |>
   filter(term != "(Intercept)") |>
   mutate(days_before = as.integer(sub("lag", "", term)))
 step1_weights_plot <- ggplot(step1_weights, aes(days_before, estimate)) +
-  geom_hline(yintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_hline(yintercept = 0, color = muted, linewidth = 0.4) +
   geom_col(fill = accent, width = 0.7) +
   facet_wrap(~ lead, nrow = 1, labeller = labeller(lead = \(x) paste("Lead", x))) +
   scale_x_continuous(breaks = c(0, 7, 14)) +
@@ -267,9 +267,9 @@ example_airports <- c(DLH = "Duluth (DLH)", DEN = "Denver (DEN)",
 step1_resid_plot <- s1$resid |>
   mutate(airport = factor(example_airports[airport], levels = example_airports)) |>
   ggplot(aes(day_of_year, residual)) +
-  geom_point(colour = "#c8c8c8", size = 0.3, alpha = 0.5) +
-  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
-  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = accent, linewidth = 1) +
+  geom_point(color = "#c8c8c8", size = 0.3, alpha = 0.5) +
+  geom_hline(yintercept = 0, color = ink2, linewidth = 0.4) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, color = accent, linewidth = 1) +
   facet_wrap(~ airport, nrow = 1) +
   scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
   coord_cartesian(ylim = c(-20, 20)) +
@@ -294,15 +294,15 @@ cycle_curves <- bind_rows(lapply(names(cycle_airports), \(a) {
 }))
 cycle_means <- cycles |>
   group_by(airport, d) |>
-  summarise(temp = mean(Mean.TemperatureF), .groups = "drop")
+  summarize(temp = mean(Mean.TemperatureF), .groups = "drop")
 label_cycle <- \(x) factor(cycle_airports[x], levels = cycle_airports)
 harmonics_plot <- ggplot(mapping = aes(d, temp)) +
-  geom_point(data = mutate(cycle_means, airport = label_cycle(airport)), colour = "#c8c8c8", size = 0.6) +
+  geom_point(data = mutate(cycle_means, airport = label_cycle(airport)), color = "#c8c8c8", size = 0.6) +
   geom_line(data = mutate(cycle_curves, airport = label_cycle(airport),
                           curve = factor(curve, levels = c("1st harmonic", "1st + 2nd harmonic"))),
-            aes(colour = curve, linetype = curve), linewidth = 0.9) +
+            aes(color = curve, linetype = curve), linewidth = 0.9) +
   facet_wrap(~ airport, nrow = 1, scales = "free_y") +
-  scale_colour_manual(values = c("1st harmonic" = ink2, "1st + 2nd harmonic" = accent), name = NULL) +
+  scale_color_manual(values = c("1st harmonic" = ink2, "1st + 2nd harmonic" = accent), name = NULL) +
   scale_linetype_manual(values = c("1st harmonic" = "dashed", "1st + 2nd harmonic" = "solid"), name = NULL) +
   scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
   labs(x = NULL, y = "Daily mean (°F)") +
@@ -316,11 +316,11 @@ step2_resid_plot <- s2$resid |>
   mutate(model = factor(model, levels = c("M0", "M4"),
                         labels = c("M0: no season (Step 1)", "M4: each airport's own cycle")),
          airport = factor(example_airports[airport], levels = example_airports)) |>
-  ggplot(aes(day_of_year, residual, colour = model)) +
-  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  ggplot(aes(day_of_year, residual, color = model)) +
+  geom_hline(yintercept = 0, color = ink2, linewidth = 0.4) +
   geom_smooth(method = "loess", formula = y ~ x, se = FALSE, linewidth = 1) +
   facet_wrap(~ airport, nrow = 1) +
-  scale_colour_manual(values = c("M0: no season (Step 1)" = muted, "M4: each airport's own cycle" = accent),
+  scale_color_manual(values = c("M0: no season (Step 1)" = muted, "M4: each airport's own cycle" = accent),
                       name = NULL) +
   scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
   labs(x = "Day of the year (target day)", y = "Residual trend (°F)") +
@@ -337,14 +337,14 @@ den <- mutate(den, normal = predict(den_fit, newdata = den),
               departure = Mean.Sea.Level.PressureIn - normal) |>
   filter(format(date, "%Y") == "2010")
 departure_top <- ggplot(den, aes(date)) +
-  geom_point(aes(y = Mean.Sea.Level.PressureIn), colour = "#c8c8c8", size = 0.7) +
-  geom_line(aes(y = normal), colour = accent, linewidth = 1) +
+  geom_point(aes(y = Mean.Sea.Level.PressureIn), color = "#c8c8c8", size = 0.7) +
+  geom_line(aes(y = normal), color = accent, linewidth = 1) +
   scale_x_date(date_breaks = "3 months", date_labels = "%b") +
   labs(x = NULL, y = "Pressure (inHg)",
        subtitle = "Denver 2010: pressure (dots), normal (line)") +
   theme_slides
 departure_bottom <- ggplot(den, aes(date, departure)) +
-  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_hline(yintercept = 0, color = ink2, linewidth = 0.4) +
   geom_col(fill = accent, width = 1) +
   scale_x_date(date_breaks = "3 months", date_labels = "%b") +
   labs(x = NULL, y = "Departure", subtitle = "Departure = value - normal") +
@@ -360,15 +360,15 @@ block_labels <- c(A = "A. Other temp. types", B = "B. Pressure", C = "C. Dew poi
 step3_gain <- s3$results |>
   mutate(label = factor(block_labels[block], levels = rev(block_labels)),
          kept = if_else(decision == "keep new terms", "Kept (gain > 2 SE)", "Tie: not kept"))
-step3_gain_plot <- ggplot(step3_gain, aes(gain, label, colour = kept)) +
-  geom_vline(xintercept = 0, colour = ink2, linewidth = 0.4) +
+step3_gain_plot <- ggplot(step3_gain, aes(gain, label, color = kept)) +
+  geom_vline(xintercept = 0, color = ink2, linewidth = 0.4) +
   geom_errorbar(aes(xmin = gain - 2 * se, xmax = gain + 2 * se), orientation = "y",
                 width = 0.25, linewidth = 0.7) +
   geom_point(size = 2.6) +
-  scale_colour_manual(values = c("Kept (gain > 2 SE)" = accent, "Tie: not kept" = muted), name = NULL) +
+  scale_color_manual(values = c("Kept (gain > 2 SE)" = accent, "Tie: not kept" = muted), name = NULL) +
   labs(x = "MSE gain over the model before it (°F², ± 2 SE)", y = NULL) +
   theme_slides +
-  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(color = ink))
 save_figure(step3_gain_plot, "step3_gain", width = 5.6, height = 2.9)
 
 # 15. Step 4: nearest and upwind airports for one target (DTW) ----------------
@@ -381,7 +381,7 @@ bearing_from <- \(lat0, lon0, lat, lon) {
            sin(lat0 * rad) * cos(lat * rad) * cos(dl)) / rad) %% 360
 }
 dtw <- filter(coords, code == "DTW")
-neighbours <- coords |>
+neighbors <- coords |>
   filter(code != "DTW") |>
   mutate(km = km_from(dtw$lat, dtw$lon, lat, lon),
          brg = bearing_from(dtw$lat, dtw$lon, lat, lon),
@@ -392,23 +392,23 @@ neighbours <- coords |>
          band = factor(band, levels = c("0-750", "750-1,500", "1,500-3,000 km")))
 base_map <- function(title) {
   ggplot() +
-    geom_polygon(data = states, aes(long, lat, group = group), fill = "white", colour = rule, linewidth = 0.3) +
+    geom_polygon(data = states, aes(long, lat, group = group), fill = "white", color = rule, linewidth = 0.3) +
     coord_quickmap() +
     labs(subtitle = title) +
     theme_void(base_size = 12) +
-    theme(legend.position = "bottom", text = element_text(colour = ink))
+    theme(legend.position = "bottom", text = element_text(color = ink))
 }
 nearest_map <- base_map("G. The 10 nearest airports") +
-  geom_point(data = neighbours, aes(lon, lat), colour = "#c8c8c8", size = 1.2) +
-  geom_point(data = filter(neighbours, nearest), aes(lon, lat), colour = accent, size = 2.2) +
-  geom_point(data = dtw, aes(lon, lat), colour = ink, shape = 18, size = 4) +
+  geom_point(data = neighbors, aes(lon, lat), color = "#c8c8c8", size = 1.2) +
+  geom_point(data = filter(neighbors, nearest), aes(lon, lat), color = accent, size = 2.2) +
+  geom_point(data = dtw, aes(lon, lat), color = ink, shape = 18, size = 4) +
   annotate("text", x = dtw$lon + 1.5, y = dtw$lat - 0.2, label = "DTW", fontface = "bold", size = 3.4, hjust = 0)
 upwind_map <- base_map("H. Upwind (west) airports, in 3 bands") +
-  geom_point(data = filter(neighbours, is.na(band)), aes(lon, lat), colour = "#c8c8c8", size = 1.2) +
-  geom_point(data = filter(neighbours, !is.na(band)), aes(lon, lat, colour = band), size = 2.2) +
-  geom_point(data = dtw, aes(lon, lat), colour = ink, shape = 18, size = 4) +
+  geom_point(data = filter(neighbors, is.na(band)), aes(lon, lat), color = "#c8c8c8", size = 1.2) +
+  geom_point(data = filter(neighbors, !is.na(band)), aes(lon, lat, color = band), size = 2.2) +
+  geom_point(data = dtw, aes(lon, lat), color = ink, shape = 18, size = 4) +
   annotate("text", x = dtw$lon + 1.5, y = dtw$lat - 0.2, label = "DTW", fontface = "bold", size = 3.4, hjust = 0) +
-  scale_colour_manual(values = c("0-750" = "#0e3d7e", "750-1,500" = "#2370cd", "1,500-3,000 km" = "#84b9f3"),
+  scale_color_manual(values = c("0-750" = "#0e3d7e", "750-1,500" = "#2370cd", "1,500-3,000 km" = "#84b9f3"),
                       name = NULL)
 save_figure(patchwork::wrap_plots(nearest_map, upwind_map, nrow = 1), "step4_map", height = 2.9)
 
@@ -419,31 +419,31 @@ block_labels4 <- c(G = "G. 10 nearest airports", I = "I. Pressure gradient",
 step4_gain <- s4$results |>
   mutate(label = factor(block_labels4[block], levels = rev(block_labels4)))
 step4_gain_plot <- ggplot(step4_gain, aes(gain, label)) +
-  geom_vline(xintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_vline(xintercept = 0, color = ink2, linewidth = 0.4) +
   geom_errorbar(aes(xmin = gain - 2 * se, xmax = gain + 2 * se), orientation = "y",
-                width = 0.25, linewidth = 0.7, colour = accent) +
-  geom_point(size = 2.6, colour = accent) +
+                width = 0.25, linewidth = 0.7, color = accent) +
+  geom_point(size = 2.6, color = accent) +
   labs(x = "MSE gain over the model before it (°F², ± 2 SE)", y = NULL) +
   theme_slides +
-  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(color = ink))
 save_figure(step4_gain_plot, "step4_gain", width = 5.2, height = 2.2)
 
 # 17. Step 5: all-start-days MSE against the penalty lambda ------------------
 s5 <- readRDS(file.path(results_dir, "step5.rds"))
-pen_colours <- c("Ridge" = "#f47230", "Lasso" = "#00b894", "Elastic net" = accent)
+pen_colors <- c("Ridge" = "#f47230", "Lasso" = "#00b894", "Elastic net" = accent)
 pen_chosen <- s5$lambda_path |>
   group_by(method) |>
   filter(row_number() == s5$chosen[[first(method)]]) |>
   ungroup()
-lambda_plot <- ggplot(s5$lambda_path, aes(lambda, mse, colour = method)) +
+lambda_plot <- ggplot(s5$lambda_path, aes(lambda, mse, color = method)) +
   geom_hline(yintercept = score(filter(s5$cells, method == "Step 4 model"))$mse,
-             colour = muted, linetype = "dashed", linewidth = 0.5) +
+             color = muted, linetype = "dashed", linewidth = 0.5) +
   annotate("text", x = 1, y = score(filter(s5$cells, method == "Step 4 model"))$mse + 0.35,
-           label = "Step 4 model", hjust = 1, size = 3.4, colour = ink2) +
+           label = "Step 4 model", hjust = 1, size = 3.4, color = ink2) +
   geom_line(linewidth = 0.8) +
   geom_point(data = pen_chosen, size = 3) +
   scale_x_log10(breaks = 10^(-4:0), labels = c("0.0001", "0.001", "0.01", "0.1", "1")) +
-  scale_colour_manual(values = pen_colours, breaks = names(pen_colours), name = NULL) +
+  scale_color_manual(values = pen_colors, breaks = names(pen_colors), name = NULL) +
   coord_cartesian(ylim = c(36.5, 44)) +
   labs(x = "Penalty λ (log scale; left = weaker penalty)", y = "MSE (°F²)") +
   theme_slides
@@ -456,12 +456,12 @@ dep_gain <- bind_rows(mutate(s7$check_all, normal = "Normal fitted on all years 
   filter(lead != "All") |>
   mutate(lead = as.integer(lead),
          normal = factor(normal, levels = c("Normal fitted on all years (leak)", "Normal fitted inside each fold")))
-dep_plot <- ggplot(dep_gain, aes(lead, gain, colour = normal)) +
-  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+dep_plot <- ggplot(dep_gain, aes(lead, gain, color = normal)) +
+  geom_hline(yintercept = 0, color = ink2, linewidth = 0.4) +
   geom_errorbar(aes(ymin = gain - 2 * se, ymax = gain + 2 * se), width = 0.15, linewidth = 0.7,
                 position = position_dodge(width = 0.3)) +
   geom_point(size = 2.6, position = position_dodge(width = 0.3)) +
-  scale_colour_manual(values = c("Normal fitted on all years (leak)" = "#f47230",
+  scale_color_manual(values = c("Normal fitted on all years (leak)" = "#f47230",
                                  "Normal fitted inside each fold" = accent), name = NULL) +
   labs(x = "Lead (days ahead)", y = "Gain over current model (± 2 SE)") +
   theme_slides +
@@ -483,14 +483,14 @@ story <- bind_rows(lapply(names(story_cells), \(st) {
 })) |>
   tidyr::pivot_longer(-step, names_to = "score", values_to = "mse") |>
   mutate(step = factor(step, levels = names(story_cells)))
-story_plot <- ggplot(story, aes(step, mse, colour = score, group = score)) +
+story_plot <- ggplot(story, aes(step, mse, color = score, group = score)) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 2.6) +
   geom_text(data = filter(story, score == "All start days"), aes(label = sprintf("%.1f", mse)),
             vjust = -1.1, hjust = -0.1, size = 3.4, show.legend = FALSE) +
   geom_text(data = filter(story, score == "Day 15"), aes(label = sprintf("%.1f", mse)),
             vjust = 2, hjust = 1.1, size = 3.4, show.legend = FALSE) +
-  scale_colour_manual(values = c("All start days" = accent, "Day 15" = "#f47230"), name = NULL) +
+  scale_color_manual(values = c("All start days" = accent, "Day 15" = "#f47230"), name = NULL) +
   scale_y_continuous(limits = c(30, 60)) +
   labs(x = NULL, y = "MSE (°F²)") +
   theme_slides +
@@ -502,8 +502,8 @@ final_year <- score(filter(s7a$cells, method == "Final model"), year)
 final_all  <- score(filter(s7a$cells, method == "Final model"))
 year_plot <- ggplot(final_year, aes(factor(year), mse_day15)) +
   geom_col(fill = accent, width = 0.65) +
-  geom_hline(yintercept = final_all$mse_day15, colour = ink, linetype = "dashed", linewidth = 0.5) +
-  annotate("text", x = 0.6, y = final_all$mse_day15 + 1.6, hjust = 0, size = 3.4, colour = ink,
+  geom_hline(yintercept = final_all$mse_day15, color = ink, linetype = "dashed", linewidth = 0.5) +
+  annotate("text", x = 0.6, y = final_all$mse_day15 + 1.6, hjust = 0, size = 3.4, color = ink,
            label = sprintf("%.1f", final_all$mse_day15)) +
   scale_x_discrete(labels = \(y) paste0("'", substr(y, 3, 4))) +
   labs(x = NULL, y = "Day-15 MSE (°F²)") +

@@ -32,7 +32,7 @@ ap1          <- compare(s1$cells, "Baseline regression", "Baseline + airport int
 w1           <- s1$fit_mean
 w1_lag0      <- w1$estimate[w1$term == "lag0"]
 w1_level     <- w1 |> group_by(lead) |>
-  summarise(level = estimate[term == "(Intercept)"] / (1 - sum(estimate[term != "(Intercept)"])))
+  summarize(level = estimate[term == "(Intercept)"] / (1 - sum(estimate[term != "(Intercept)"])))
 s2      <- readRDS(file.path(results_dir, "step2.rds"))
 r2      <- \(m, col) s2$results[[col]][s2$results$new == m]
 score2  <- score(s2$cells)
@@ -328,7 +328,7 @@ Add sine and cosine terms of the **target day's** day of the year $d$, with $\om
 
 ![](figures/step2_harmonics.pdf){width=90%}
 
-\footnotesize Grey dots: the 10-year average for each day of the year. Curves: fitted harmonics. \normalsize
+\footnotesize Gray dots: the 10-year average for each day of the year. Curves: fitted harmonics. \normalsize
 
 -   **Duluth:** a big, nearly symmetric cycle; the 1st harmonic alone fits well.
 -   **San Francisco:** a small cycle that peaks in September and drops fast in autumn. The 2nd harmonic is needed to bend the curve.

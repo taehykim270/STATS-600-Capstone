@@ -8,7 +8,7 @@ make_cells <- function(forecasts) {
     filter(!is.na(actual)) |>
     mutate(error = actual - pred) |>
     group_by(method, year, lead, month, airport, target) |>
-    summarise(sse   = sum(error^2),
+    summarize(sse   = sum(error^2),
               n     = n(),
               sse15 = sum(error[day15]^2),
               n15   = sum(day15),
@@ -22,9 +22,9 @@ score <- function(cells, ...) {
   cells |>
     mutate(fold_year = year) |>
     group_by(method, ..., fold_year) |>
-    summarise(across(c(sse, n, sse15, n15, err), sum), .groups = "drop") |>
+    summarize(across(c(sse, n, sse15, n15, err), sum), .groups = "drop") |>
     group_by(method, ...) |>
-    summarise(mse       = sum(sse) / sum(n),
+    summarize(mse       = sum(sse) / sum(n),
               se        = sd(sse / n) / sqrt(n()),
               mse_day15 = sum(sse15) / sum(n15),
               bias      = sum(err) / sum(n),
@@ -38,7 +38,7 @@ compare <- function(cells, simpler, new) {
   yearly <- cells |>
     filter(method %in% c(simpler, new)) |>
     group_by(method, year) |>
-    summarise(mse = sum(sse) / sum(n), .groups = "drop") |>
+    summarize(mse = sum(sse) / sum(n), .groups = "drop") |>
     pivot_wider(names_from = method, values_from = mse)
   yearly_gain <- yearly[[simpler]] - yearly[[new]]
   tibble(gain           = mean(yearly_gain),

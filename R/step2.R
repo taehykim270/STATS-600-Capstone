@@ -34,7 +34,7 @@ cells <- bind_rows(
 )
 
 results <- comparisons |>
-  left_join(wald_tests |> group_by(new) |> summarise(df = first(df), F_min = min(F), p_max = max(p)),
+  left_join(wald_tests |> group_by(new) |> summarize(df = first(df), F_min = min(F), p_max = max(p)),
             by = "new") |>
   bind_cols(bind_rows(lapply(seq_len(nrow(comparisons)), \(i) {
     compare(cells, comparisons$simpler[i], comparisons$new[i])

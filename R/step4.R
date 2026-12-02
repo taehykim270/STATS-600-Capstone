@@ -93,7 +93,7 @@ wald4 <- wald_rows |>
   }) |>
   bind_rows()
 results <- results |>
-  left_join(wald4 |> group_by(block) |> summarise(n_terms = first(df), n_sig = sum(p < 0.05), p_max = max(p)),
+  left_join(wald4 |> group_by(block) |> summarize(n_terms = first(df), n_sig = sum(p < 0.05), p_max = max(p)),
             by = "block")
 
 saveRDS(list(cells = cells, tuning = bind_rows(tuning), results = results,
