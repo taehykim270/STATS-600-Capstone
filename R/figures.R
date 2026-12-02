@@ -9,7 +9,7 @@ dir.create("figures", showWarnings = FALSE)
 load("data.rda")                          # weather_clean
 coords <- read.csv("coordinates.csv")     # code, name, lat, lon for the 98 airports
 source("R/helpers.R")                     # score(), compare()
-results_dir <- "archive/Taehyoung/results"   # TODO: switch to "results" after the rerun
+results_dir <- "results"
 
 target_airports <- c("ABQ", "ATL", "BOS", "DEN", "DFW", "DLH", "DTW", "EYW",
                      "IAD", "LAN", "LAX", "SEA", "SFO", "SLC", "TVC")

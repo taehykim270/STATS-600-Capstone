@@ -21,7 +21,7 @@ suppressMessages({
   library(tidyr)
 })
 source("R/helpers.R")
-results_dir <- "archive/Taehyoung/results"   # TODO: switch to "results" after the rerun
+results_dir <- "results"
 s1 <- readRDS(file.path(results_dir, "step1.rds"))
 big  <- \(x) format(x, big.mark = ",")
 cmp1 <- compare(s1$cells, "15-day mean", "Baseline regression")
