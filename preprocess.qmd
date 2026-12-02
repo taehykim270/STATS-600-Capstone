@@ -555,3 +555,86 @@ weather_clean <- weather_clean |>
   ) |>
   select(-hum_bad)
 ```
+
+# 6. Max/Mean/Min.Sea.Level.PressureIn
+
+**What it is.** Daily max, mean and min sea-level pressure in inches of mercury (inHg). Normal values are around 29.5-30.5.
+
+**What we found.**
+
+- No placeholder values, and Min ≤ Mean ≤ Max always holds. `NA` on 1,886 rows (all three together, same gap periods as dew point).
+- **Very low pressure can be real.** On 2012-10-29 (**Hurricane Sandy**), AIY, PHL and ILG show Min around 28.0-28.2. That's real. The lowest Mean, DLH 2010-10-26 (28.56), was also a real record-breaking storm.
+- But on the same day, those airports also show **Max above 31.1**, which is not real. A bad reading can show up right next to a real one.
+- The Mean has no one-day spikes: no day is 0.8 inHg or more above (or below) both the day before and the day after.
+
+**How we tell real from fake.** The Mean is an average of many hourly readings, so one bad reading barely moves it. So:
+
+- If **only one side** (Max or Min) is far from the Mean, that side is a bad reading.
+- In a **real storm**, pressure changes a lot during the day, so **both** Max and Min end up far from the Mean.
+
+We define `up = Max - Mean` and `down = Mean - Min` (rounded to 2 decimals to avoid floating-point issues like 0.8499999). For 99.9% of days, both are below about 0.5.
+
+**Decision.** Only the bad side becomes `NA`; the Mean is kept.
+
+- Max → `NA` if `up > 0.85 & down < 0.3`, or `up > 1.5` (9 rows, including the three Sandy Max values)
+- Min → `NA` if `down > 0.85 & up < 0.3` (10 rows)
+- Max and Min → `NA` on two days from a hand-made list (see below)
+
+**Checking the rule against nearby airports.** A real storm also shows up at nearby airports. For each of the 19 flagged values, we looked at the airports within 400 km on the same day. Apart from Sandy, the neighbours all had a calm day (Max - Min of at most 0.43, against 0.9-2.3 at the flagged airport). So every flagged value is a single-station error, including BUF 2009-02-09. The cutoffs 0.85 and 0.3 were picked by looking at the data. Real storms can also look one-sided up to about 0.78 (for example BOS and PVD on 2014-02-14), but they come in pairs of nearby airports, not at one airport alone.
+
+**Two errors the rule misses.** On AMA 2005-05-23 (30.63 / 29.70 / 28.36) and CHS 2009-06-23 (30.32 / 29.72 / 28.82), **both** Max and Min are far from the Mean, so the rule doesn't fire. But nearby airports were calm that day (Max - Min of at most 0.19 and 0.14), and so were the days before and after at the same airport. The Mean looks fine. **Decision:** set Max and Min to `NA` on these two days and keep the Mean.
+
+```{r}
+slp_check <- weather_clean |>
+  mutate(
+    up   = round(Max.Sea.Level.PressureIn - Mean.Sea.Level.PressureIn, 2),
+    down = round(Mean.Sea.Level.PressureIn - Min.Sea.Level.PressureIn, 2)
+  )
+
+# Normal size of up / down
+slp_check |>
+  summarise(up_99.9pct   = quantile(up, 0.999, na.rm = TRUE),
+            down_99.9pct = quantile(down, 0.999, na.rm = TRUE))
+
+# Days where one side is far from the mean (one-sided = error, two-sided = storm)
+slp_check |>
+  filter(up > 0.85 | down > 0.85) |>
+  select(date, airport, Max.Sea.Level.PressureIn, Mean.Sea.Level.PressureIn,
+         Min.Sea.Level.PressureIn, up, down) |>
+  arrange(date)
+
+# One-day spikes in the Mean: the largest jump away from both neighbours stays below 0.8
+slp_check |>
+  arrange(airport, date) |>
+  group_by(airport) |>
+  mutate(change_in  = Mean.Sea.Level.PressureIn - lag(Mean.Sea.Level.PressureIn),
+         change_out = Mean.Sea.Level.PressureIn - lead(Mean.Sea.Level.PressureIn)) |>
+  ungroup() |>
+  filter(sign(change_in) == sign(change_out)) |>
+  summarise(largest_spike = max(pmin(abs(change_in), abs(change_out))))
+
+# AMA 2005-05-23 and CHS 2009-06-23: both sides far from the Mean, on calm days
+slp_check |>
+  filter((airport == "AMA" & abs(as.numeric(date - as.Date("2005-05-23"))) <= 2) |
+           (airport == "CHS" & abs(as.numeric(date - as.Date("2009-06-23"))) <= 2)) |>
+  select(date, airport, Max.Sea.Level.PressureIn, Mean.Sea.Level.PressureIn,
+         Min.Sea.Level.PressureIn, up, down)
+```
+
+```{r}
+# Max and Min both bad, on calm days (format: "airport date")
+slp_known_errors <- c("AMA 2005-05-23", "CHS 2009-06-23")
+
+weather_clean <- weather_clean |>
+  mutate(
+    slp_up   = round(Max.Sea.Level.PressureIn - Mean.Sea.Level.PressureIn, 2),
+    slp_down = round(Mean.Sea.Level.PressureIn - Min.Sea.Level.PressureIn, 2),
+    slp_known = paste(airport, date) %in% slp_known_errors,
+    # One-sided spike = a single bad reading (real storms move both sides)
+    slp_max_bad = (slp_up > 0.85 & slp_down < 0.3) | slp_up > 1.5 | slp_known,
+    slp_min_bad = (slp_down > 0.85 & slp_up < 0.3) | slp_known,
+    Max.Sea.Level.PressureIn = replace(Max.Sea.Level.PressureIn, slp_max_bad %in% TRUE, NA),
+    Min.Sea.Level.PressureIn = replace(Min.Sea.Level.PressureIn, slp_min_bad %in% TRUE, NA)
+  ) |>
+  select(-c(slp_up, slp_down, slp_known, slp_max_bad, slp_min_bad))
+```
