@@ -130,3 +130,142 @@ weather_clean <- weather_clean |>
   ) |>
   select(-Events)
 ```
+
+# 2. PrecipitationIn
+
+**What it is.** Total precipitation for the day in inches, recorded in steps of 0.01. Snow counts as the water you'd get by melting it (this is not snow depth). `T` means **trace**: some precipitation fell, but less than 0.01 inch. So `T` is different from 0.
+
+We keep the amount as a number (`T` becomes 0) and add a new TRUE/FALSE column `Precipitation` for "did anything fall?" (`T` becomes TRUE). Use `PrecipitationIn` for totals and averages, and `Precipitation` for rainy-day counts.
+
+**What we found, and what we do.**
+
+1.  **4 blank values** (`""`) at OLM 2011-10-23, FLG 2013-08-01, RAP 2013-10-05 and 2013-10-06. These become `NA`. (They are also what caused the "NAs introduced by coercion" warning in `as.numeric()`.)
+
+2.  **MYR 2010-2014: only wet days are left.** From 2005 to 2009, MYR had about 260 dry days and 20 trace days a year. From 2010 on, it has **zero** dry days, **zero** trace days, and roughly 300 `NA` days a year. It looks like the dry and trace days were wiped out. Some wet days are probably missing too: 2010 has only 28 wet days, against about 87 in a normal year.
+
+    - *Why not just drop the `NA` rows?* Then only wet days would remain, and MYR would look like it rains every day.
+    - *Why not fill `NA` with 0?* Many of those `NA` days have Rain or Snow in Events, so they were not dry.
+    - **Decision:** set `PrecipitationIn` and `Precipitation` to `NA` for all of MYR 2010-2014. The rows stay, so the other variables can still be used.
+
+3.  **LCK reports 0 on every single day for 10 years**, even though Events shows Rain or Snow on 1,591 of those days. The column is clearly a placeholder. **Decision:** set LCK precipitation to `NA` for the whole period (same idea as MYR).
+
+4.  **CMI 2011-02-06 has 999 inches.** This is a missing-value code, not a measurement. **Decision:** any value of 999 or more becomes `NA`.
+
+5.  **At some airports and in some years, trace could not be recorded at all.**
+
+    - HFD, FOE and UNV (and LCK) store precipitation as numbers, so `T` could never appear.
+    - MOT, OAK, CMI, LAN, TVC and BMG (2005-2007) and LIT (2005) write `0` instead of `0.00` and never use `T` in those years.
+    - On those days, a trace day was written as 0. Evidence: only about 2% of `0.00` days have a Rain/Snow event, but about 23% of `0` days do (for comparison, 61% of `T` days do).
+    - So in those airport-years, `Precipitation` undercounts wet days. This touches two of our target airports: **LAN and TVC in 2005-2007**.
+    - The rule is easy to apply: in every other airport-year there are at least 8 `T` days, so "no `T` all year" cleanly picks out these cases.
+    - **Decision:** we keep the values and add a flag column `trace_recorded` (FALSE when that airport never recorded `T` that year). If your analysis depends on rainy-day counts, use `filter(trace_recorded)`.
+    - *Other options:* (a) set `Precipitation` to `NA` on zero days where trace couldn't be recorded. That's more strict, but it removes data for everyone, even analyses that don't care. (b) Do nothing and just document it. We went with the flag because it's cheap and leaves the choice to each analysis.
+
+6.  **Very large values (6-11 inches) are real.** Examples: the Nashville flood (BNA, 2010-05-01/02), Tropical Storm Lee (BHM/CHA, 2011-09-05), the Mobile flood (MOB, 2014-04-29) and the remnants of Hurricane Ike in Chicago (ORD, 2008-09-13). We keep them.
+
+7.  **One exception: RAP 2008-11-06 has 7.29 inches.** Rapid City is a dry place: its second-largest day in 10 years is 2.09 inches, and this one day pushes 2008 to 27 inches, against about 16 in a normal year. The day was a cold snowstorm (Fog-Snow, high of 31°F). As melted water, 7.29 inches would mean roughly 6 feet of snow, so the snow depth was most likely typed in instead. **Decision:** set the amount to `NA`. `Precipitation` stays TRUE, because snow did fall.
+
+```{r}
+# Temporary helper columns, for checking only
+precip_check <- weather_clean |>
+  mutate(
+    year   = format(date, "%Y"),
+    amount = suppressWarnings(as.numeric(PrecipitationIn))  # "T" and "" become NA here
+  )
+
+# Special codes: blank and NA
+precip_check |>
+  filter(is.na(PrecipitationIn) | PrecipitationIn == "") |>
+  count(airport, year)
+
+# MYR by year: dry / trace / wet / missing
+precip_check |>
+  filter(airport == "MYR") |>
+  group_by(year) |>
+  summarise(
+    dry     = sum(amount == 0, na.rm = TRUE),
+    trace   = sum(PrecipitationIn == "T", na.rm = TRUE),
+    wet     = sum(amount > 0, na.rm = TRUE),
+    missing = sum(is.na(PrecipitationIn))
+  )
+```
+
+```{r}
+# LCK: zero wet days but many rain/snow events
+precip_check |>
+  group_by(airport) |>
+  summarise(
+    wet_or_trace_days    = sum(amount > 0 | PrecipitationIn == "T", na.rm = TRUE),
+    rain_snow_event_days = sum(ev_rain | ev_snow, na.rm = TRUE)
+  ) |>
+  arrange(wet_or_trace_days) |>
+  head(5)
+
+# Largest values (999 is a code; RAP 2008-11-06 is an error; the rest are real storms)
+precip_check |>
+  filter(amount > 6) |>
+  arrange(desc(amount)) |>
+  select(date, airport, PrecipitationIn, ev_rain, ev_thunder)
+
+# RAP: the 7.29 is far above every other day, and 2008 is far above the other years
+precip_check |>
+  filter(airport == "RAP") |>
+  slice_max(amount, n = 3) |>
+  select(date, PrecipitationIn, ev_snow, Max.TemperatureF)
+
+precip_check |>
+  filter(airport == "RAP") |>
+  group_by(year) |>
+  summarise(total = sum(amount, na.rm = TRUE))
+```
+
+```{r}
+# Trace: airport-years with no "T" at all
+trace_by_year <- precip_check |>
+  group_by(airport, year) |>
+  summarise(n_trace = sum(PrecipitationIn == "T", na.rm = TRUE), .groups = "drop")
+
+trace_by_year |>
+  filter(n_trace == 0) |>
+  group_by(airport) |>
+  summarise(years_without_T = paste(year, collapse = ", "))
+
+# Smallest number of T days among the other airport-years (clear gap from 0)
+trace_by_year |>
+  filter(n_trace > 0) |>
+  arrange(n_trace) |>
+  head(5)
+
+# "0" days look like a mix of dry and trace days
+precip_check |>
+  filter(PrecipitationIn %in% c("0.00", "0", "T")) |>
+  group_by(code = PrecipitationIn) |>
+  summarise(days = n(),
+            share_with_rain_or_snow_event = mean(ev_rain | ev_snow, na.rm = TRUE))
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(PrecipitationIn = na_if(PrecipitationIn, "")) |>
+  # Flag: did this airport record any "T" in this year?
+  group_by(airport, year = format(date, "%Y")) |>
+  mutate(trace_recorded = any(PrecipitationIn == "T", na.rm = TRUE)) |>
+  ungroup() |>
+  select(-year) |>
+  mutate(
+    # Did anything fall? (T counts as yes)
+    Precipitation = PrecipitationIn == "T" |
+      as.numeric(replace(PrecipitationIn, PrecipitationIn == "T", "0")) > 0,
+    # Amount in inches (T counts as 0)
+    PrecipitationIn = as.numeric(replace(PrecipitationIn, PrecipitationIn == "T", "0")),
+    # Unusable precipitation: MYR 2010+, LCK (all zeros), 999 code
+    precip_bad = (airport == "MYR" & date >= as.Date("2010-01-01")) |
+      airport == "LCK" |
+      PrecipitationIn >= 999,
+    across(c(PrecipitationIn, Precipitation),
+           \(x) replace(x, precip_bad %in% TRUE, NA)),
+    # RAP 2008-11-06: the amount is wrong, but snow did fall (Precipitation stays TRUE)
+    PrecipitationIn = replace(PrecipitationIn, airport == "RAP" & date == as.Date("2008-11-06"), NA)
+  ) |>
+  select(-precip_bad)
+```
