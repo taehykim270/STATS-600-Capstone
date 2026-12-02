@@ -33,6 +33,11 @@ w1           <- s1$fit_mean
 w1_lag0      <- w1$estimate[w1$term == "lag0"]
 w1_level     <- w1 |> group_by(lead) |>
   summarise(level = estimate[term == "(Intercept)"] / (1 - sum(estimate[term != "(Intercept)"])))
+s2      <- readRDS(file.path(results_dir, "step2.rds"))
+r2      <- \(m, col) s2$results[[col]][s2$results$new == m]
+score2  <- score(s2$cells)
+mse2    <- \(m, col = "mse") fmt(score2[[col]][score2$method == m], 1)
+pshort  <- \(p) if (p < 1e-16) "$<10^{-16}$" else signif(p, 2)
 ```
 
 # Data and cleaning
@@ -249,3 +254,75 @@ $$
 
 -   **Too cold in spring, too warm in autumn:** the model doesn't know the date. The pattern is large at Duluth and Denver, small at San Francisco and Key West.
 -   **Next (Step 2):** give the model the date, and test whether the seasonal cycle should differ by airport.
+
+# Step 2: Seasonality
+
+## The model: give the forecast the date
+
+Add sine and cosine terms of the **target day's** day of the year $d$, with $\omega = 2\pi/365.25$:
+
+:::: {.columns}
+::: {.column width="52%"}
+-   **1st harmonic:** $\sin(\omega d)$, $\cos(\omega d)$. One smooth yearly cycle; the data choose its size and its peak date.
+-   **2nd harmonic:** $\sin(2\omega d)$, $\cos(2\omega d)$. Lets the cycle be asymmetric.
+:::
+::: {.column width="48%"}
+\small
+
+| Model | Adds to | Coef. added |
+|------------------------------|------|----:|
+| M1: shared 1st harmonic | M0 | 2 |
+| M2: shared 2nd harmonic | M1 | 2 |
+| M3: each airport's own 1st | M1 | 42 |
+| M4: each airport's own 2nd | M3 | 30 |
+
+\normalsize
+:::
+::::
+
+-   M0 is the Step 1 baseline. "Each airport's own" = each airport gets its own intercept and its own harmonic coefficients.
+
+## What the harmonics do
+
+![](figures/step2_harmonics.pdf){width=90%}
+
+\footnotesize Grey dots: the 10-year average for each day of the year. Curves: fitted harmonics. \normalsize
+
+-   **Duluth:** a big, nearly symmetric cycle; the 1st harmonic alone fits well.
+-   **San Francisco:** a small cycle that peaks in September and drops fast in autumn. The 2nd harmonic is needed to bend the curve.
+
+## Two checks for each new term
+
+1.  **Robust Wald test** (fitted on all ten years). H0: the added coefficients are all 0.
+    -   Forecasts in the same month share weather: the same days at different airports, and overlapping 15-day windows. So the errors are not independent.
+    -   We use **standard errors clustered by calendar month** (year × month, 120 clusters).
+    -   One test per temperature type and lead (15 tests); we report the **weakest** one.
+2.  **Cross-validation:** `compare()`, keep only if the MSE gain > 2 SE.
+
+-   The Wald test asks "is there any signal?" Cross-validation asks "does it forecast better?" We decide with cross-validation.
+
+## Results
+
+\small
+
+| Step       | Question                             | Largest p  | Gain ± SE    | Years | Decision |
+|------------|--------------------------------------|-----------:|-------------:|------:|----------|
+| M1 vs M0 | Is there a seasonal cycle? | `r pshort(r2("M1", "p_max"))` | `r fmt(r2("M1", "gain"))` ± `r fmt(r2("M1", "se"))` | `r r2("M1", "years_improved")` | keep |
+| M2 vs M1 | Is the shared cycle asymmetric? | `r fmt(r2("M2", "p_max"), 3)` | `r fmt(r2("M2", "gain"))` ± `r fmt(r2("M2", "se"))` | `r r2("M2", "years_improved")` | tie |
+| M3 vs M1 | Does the cycle differ by airport? | `r pshort(r2("M3", "p_max"))` | `r fmt(r2("M3", "gain"))` ± `r fmt(r2("M3", "se"))` | `r r2("M3", "years_improved")` | keep |
+| M4 vs M3 | Is each airport's cycle asymmetric? | `r pshort(r2("M4", "p_max"))` | `r fmt(r2("M4", "gain"))` ± `r fmt(r2("M4", "se"))` | `r r2("M4", "years_improved")` | keep |
+
+\normalsize
+
+-   **The biggest gain: each airport gets its own cycle (M3).** A shared cycle can't fit Duluth and Key West at once.
+-   **A shared asymmetric cycle doesn't help (M2),** but each airport's does (M4): the asymmetry is strong at SLC, DEN and SEA and almost absent at BOS and TVC, so a shared one averages it away. M4 only just passes (`r fmt(r2("M4", "gain") / r2("M4", "se"), 1)` SE, `r r2("M4", "years_improved")` of 10 years).
+-   **MSE `r mse2("M0")` → `r mse2("M4")`** (day-15: `r mse2("M0", "mse_day15")` → `r mse2("M4", "mse_day15")`).
+
+## Residual check: the seasonal pattern is gone
+
+![](figures/step2_residuals.pdf){width=90%}
+
+\footnotesize Smooth trend of the residuals, daily mean, lead 3, fitted on all ten years. \normalsize
+
+-   With M4 the trend stays within about 1°F of zero at every airport. The small bumps at the ends of the year come partly from the smoothing.
+-   **What's left (MSE `r mse2("M4")`) is day-to-day weather.** Next (Step 3): other weather at the same airport.

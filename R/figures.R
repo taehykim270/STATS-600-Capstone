@@ -276,4 +276,54 @@ step1_resid_plot <- s1$resid |>
   theme_slides
 save_figure(step1_resid_plot, "step1_residuals", height = 2.3)
 
+# 11. Step 2: what the harmonics do (seasonal curves at two target airports) --
+omega <- 2 * pi / 365.25
+cycle_airports <- c(DLH = "Duluth (DLH): large cycle", SFO = "San Francisco (SFO): small, asymmetric")
+cycles <- weather_clean |>
+  filter(airport %in% names(cycle_airports), !is.na(Mean.TemperatureF)) |>
+  mutate(d = as.integer(format(date, "%j")))
+cycle_curves <- bind_rows(lapply(names(cycle_airports), \(a) {
+  x  <- filter(cycles, airport == a)
+  f1 <- lm(Mean.TemperatureF ~ sin(omega * d) + cos(omega * d), data = x)
+  f2 <- lm(Mean.TemperatureF ~ sin(omega * d) + cos(omega * d) + sin(2 * omega * d) + cos(2 * omega * d), data = x)
+  grid <- tibble(d = 1:366)
+  bind_rows(mutate(grid, temp = predict(f1, grid), curve = "1st harmonic"),
+            mutate(grid, temp = predict(f2, grid), curve = "1st + 2nd harmonic")) |>
+    mutate(airport = a)
+}))
+cycle_means <- cycles |>
+  group_by(airport, d) |>
+  summarise(temp = mean(Mean.TemperatureF), .groups = "drop")
+label_cycle <- \(x) factor(cycle_airports[x], levels = cycle_airports)
+harmonics_plot <- ggplot(mapping = aes(d, temp)) +
+  geom_point(data = mutate(cycle_means, airport = label_cycle(airport)), colour = "#c8c8c8", size = 0.6) +
+  geom_line(data = mutate(cycle_curves, airport = label_cycle(airport),
+                          curve = factor(curve, levels = c("1st harmonic", "1st + 2nd harmonic"))),
+            aes(colour = curve, linetype = curve), linewidth = 0.9) +
+  facet_wrap(~ airport, nrow = 1, scales = "free_y") +
+  scale_colour_manual(values = c("1st harmonic" = ink2, "1st + 2nd harmonic" = accent), name = NULL) +
+  scale_linetype_manual(values = c("1st harmonic" = "dashed", "1st + 2nd harmonic" = "solid"), name = NULL) +
+  scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
+  labs(x = NULL, y = "Daily mean (°F)") +
+  theme_slides
+save_figure(harmonics_plot, "step2_harmonics", height = 2.6)
+
+# 12. Step 2: residual trends before (M0) and after (M4) ---------------------
+s2 <- readRDS(file.path(results_dir, "step2.rds"))
+step2_resid_plot <- s2$resid |>
+  tidyr::pivot_longer(c(M0, M4), names_to = "model", values_to = "residual") |>
+  mutate(model = factor(model, levels = c("M0", "M4"),
+                        labels = c("M0: no season (Step 1)", "M4: each airport's own cycle")),
+         airport = factor(example_airports[airport], levels = example_airports)) |>
+  ggplot(aes(day_of_year, residual, colour = model)) +
+  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, linewidth = 1) +
+  facet_wrap(~ airport, nrow = 1) +
+  scale_colour_manual(values = c("M0: no season (Step 1)" = muted, "M4: each airport's own cycle" = accent),
+                      name = NULL) +
+  scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
+  labs(x = "Day of the year (target day)", y = "Residual trend (°F)") +
+  theme_slides
+save_figure(step2_resid_plot, "step2_residuals", height = 2.5)
+
 cat("Figures saved in figures/\n")
