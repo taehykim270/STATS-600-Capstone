@@ -104,4 +104,38 @@ real_plot <- ggplot(michigan, aes(date, value, colour = airport)) +
 
 save_figure(patchwork::wrap_plots(error_plot, real_plot, nrow = 1), "real_or_error", height = 2.9)
 
+# 3. Where the data is missing: share of NA by variable and year (cleaned data) --
+missing_vars <- c("Temperature" = "Mean.TemperatureF", "Dew point" = "Mean.DewPointF",
+                  "Humidity" = "Mean.Humidity", "Pressure" = "Mean.Sea.Level.PressureIn",
+                  "Visibility" = "Mean.VisibilityMiles", "Wind speed" = "Mean.Wind.SpeedMPH",
+                  "Gust" = "Max.Gust.SpeedMPH", "Precipitation" = "PrecipitationIn",
+                  "Cloud cover" = "CloudCover", "Wind direction" = "WindDirDegrees",
+                  "Events" = "ev_rain")
+missing_share <- weather_clean |>
+  mutate(year = format(date, "%Y")) |>
+  group_by(year) |>
+  summarise(across(all_of(unname(missing_vars)), \(x) 100 * mean(is.na(x)))) |>
+  tidyr::pivot_longer(-year, names_to = "column", values_to = "pct") |>
+  mutate(variable = names(missing_vars)[match(column, missing_vars)])
+# Most-missing variable on top, temperature (the target) at the bottom
+row_order <- missing_share |>
+  group_by(variable) |>
+  summarise(total = mean(pct)) |>
+  arrange(total) |>
+  pull(variable)
+
+missing_plot <- ggplot(missing_share, aes(year, factor(variable, levels = row_order), fill = pct)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = if_else(pct < 0.05, "0", sprintf("%.1f", pct)),
+                colour = pct > 10), size = 2.9) +
+  scale_fill_gradientn(colours = c("#ffffff", "#cce3fd", "#6aabf1", "#1b64be", "#0e3d7e"),
+                       values = c(0, 0.02, 0.15, 0.5, 1), limits = c(0, 21),
+                       name = "% missing") +
+  scale_colour_manual(values = c(`FALSE` = ink, `TRUE` = "white"), guide = "none") +
+  scale_x_discrete(labels = \(y) paste0("'", substr(y, 3, 4))) +
+  labs(x = NULL, y = NULL) +
+  theme_slides +
+  theme(panel.grid.major = element_blank(), legend.position = "none")
+save_figure(missing_plot, "missing_by_year", width = 4.1, height = 3.4)
+
 cat("Figures saved in figures/\n")

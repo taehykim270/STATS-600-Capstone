@@ -52,3 +52,19 @@ Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). T
 
 -   **Left:** one value jumps away and back, alone, and the Mean (67°F) doesn't follow. An error.
 -   **Right:** three nearby airports jump on the same day. A front passing through. Real, so we keep it (92% of the 96 big jumps look like this).
+
+## Where the data is missing
+
+:::: {.columns}
+::: {.column width="60%"}
+![](figures/missing_by_year.pdf)
+
+\centering \footnotesize % of airport-days missing, after cleaning
+:::
+::: {.column width="40%"}
+-   **Temperature is almost complete:** 0.08% missing, and only 5 days at the 15 targets.
+-   **Gust** is the exception: about 20% missing in 2005-2006, then about 3%.
+-   **Two long gaps** (29 months each): TTN 2005-2007 and ORD 2008-2010. Dew point, pressure, visibility, cloud cover and wind direction are all missing there.
+-   **Precipitation:** LCK in every year, MYR from 2010.
+:::
+::::
