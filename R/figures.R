@@ -31,7 +31,8 @@ theme_slides <- theme_minimal(base_size = 12) +
         plot.title.position = "plot")
 
 save_figure <- function(plot, name, width = 6.3, height = 3.4) {
-  ggsave(file.path("figures", paste0(name, ".pdf")), plot, width = width, height = height)
+  ggsave(file.path("figures", paste0(name, ".pdf")), plot, width = width, height = height,
+         device = cairo_pdf)   # cairo handles symbols such as λ and °
 }
 
 # 1. The 98 airports, with the 15 targets marked ------------------------------
@@ -426,5 +427,26 @@ step4_gain_plot <- ggplot(step4_gain, aes(gain, label)) +
   theme_slides +
   theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
 save_figure(step4_gain_plot, "step4_gain", width = 5.2, height = 2.2)
+
+# 17. Step 5: all-start-days MSE against the penalty lambda ------------------
+s5 <- readRDS(file.path(results_dir, "step5.rds"))
+pen_colours <- c("Ridge" = "#f47230", "Lasso" = "#00b894", "Elastic net" = accent)
+pen_chosen <- s5$lambda_path |>
+  group_by(method) |>
+  filter(row_number() == s5$chosen[[first(method)]]) |>
+  ungroup()
+lambda_plot <- ggplot(s5$lambda_path, aes(lambda, mse, colour = method)) +
+  geom_hline(yintercept = score(filter(s5$cells, method == "Step 4 model"))$mse,
+             colour = muted, linetype = "dashed", linewidth = 0.5) +
+  annotate("text", x = 1, y = score(filter(s5$cells, method == "Step 4 model"))$mse + 0.35,
+           label = "Step 4 model", hjust = 1, size = 3.4, colour = ink2) +
+  geom_line(linewidth = 0.8) +
+  geom_point(data = pen_chosen, size = 3) +
+  scale_x_log10(breaks = 10^(-4:0), labels = c("0.0001", "0.001", "0.01", "0.1", "1")) +
+  scale_colour_manual(values = pen_colours, breaks = names(pen_colours), name = NULL) +
+  coord_cartesian(ylim = c(36.5, 44)) +
+  labs(x = "Penalty λ (log scale; left = weaker penalty)", y = "MSE (°F²)") +
+  theme_slides
+save_figure(lambda_plot, "step5_lambda", width = 4.4, height = 3.2)
 
 cat("Figures saved in figures/\n")

@@ -49,6 +49,13 @@ lead4   <- score(filter(s4$cells, method %in% c("S3", s4$step4_final)), lead)
 mse4l   <- \(m, h) fmt(lead4$mse[lead4$method == m & lead4$lead == h], 1)
 mse4    <- \(m, col = "mse") fmt(score(filter(s4$cells, method == m))[[col]], 1)
 tune4   <- \(b, k) s4$tuning |> filter(block == b, setting == k)
+s5      <- readRDS(file.path(results_dir, "step5.rds"))
+score5  <- score(s5$cells)
+lead5   <- score(s5$cells, lead)
+mse5    <- \(m, col = "mse") fmt(score5[[col]][score5$method == m], 1)
+mse5l   <- \(m, h) fmt(lead5$mse[lead5$method == m & lead5$lead == h], 1)
+cmp5    <- compare(s5$cells, "Step 4 model", s5$best_method)
+lam5    <- \(m) signif(s5$lambda_grid[s5$chosen[[m]]], 2)
 ```
 
 # Data and cleaning
@@ -440,3 +447,45 @@ Weather moves from place to place, so other airports may show what is coming. Fr
 -   Local weather (Step 3) helped mostly 1 day ahead. **Other airports help 2-5 days ahead too:** weather from far away takes days to arrive.
 -   **Step 4 model:** MSE `r mse4("S3")` → `r mse4(s4$step4_final)` (day-15: `r mse4("S3", "mse_day15")` → `r mse4(s4$step4_final, "mse_day15")`).
 -   **Next (Step 5):** the largest $k$ and $n$ won, so more may help. Use **every** airport as a separate input, with a penalty to control the many coefficients.
+
+# Step 5: Penalized regression with all airports
+
+## The model: every airport, one model per target
+
+-   **One model per target airport, temperature type and lead:** `r s5$n_models` models, each fitted on about `r big(s5$n_per_model)` forecasts. A slope on "Seattle pressure" should differ between Denver and Boston.
+-   **Inputs (`r s5$n_inputs` per model):** the 15 lags, the Step 3 local weather, the seasonal terms, and **every other airport's** Mean temperature and pressure (departure and 1-day change).
+-   With `r s5$n_inputs` inputs and a few thousand rows, plain OLS would overfit. So we add a **penalty** on the size of the coefficients:
+
+$$
+\min_{\beta}\; \sum_i (y_i - x_i^\top \beta)^2 \;+\; \lambda \Big[ \tfrac{1-\alpha}{2} \textstyle\sum_j \beta_j^2 + \alpha \sum_j |\beta_j| \Big]
+$$
+
+-   **Ridge** ($\alpha = 0$) shrinks all slopes. **Lasso** ($\alpha = 1$) sets many slopes to exactly 0. **Elastic net** ($\alpha = 0.5$) is in between.
+-   Inputs are standardized first. The seasonal terms are **not penalized**: each airport's own cycle stays in full.
+
+## Choosing the penalty $\lambda$
+
+:::: {.columns}
+::: {.column width="56%"}
+![](figures/step5_lambda.pdf)
+:::
+::: {.column width="44%"}
+-   **Too little penalty (left):** the model fits noise. **Too much (right):** it throws away real signal.
+-   **One $\lambda$ for all `r s5$n_models` models,** chosen by cross-validation, for each method.
+-   **Our rule again:** the largest $\lambda$ (the simplest model) whose MSE is within 2 SE of the best.
+-   Chosen: ridge `r lam5("Ridge")`, Lasso `r lam5("Lasso")`, elastic net `r lam5("Elastic net")`.
+:::
+::::
+
+## Results
+
+| | Lead 1 | Lead 2 | Lead 3 | Lead 4 | Lead 5 | All | Day 15 |
+|------------------|-----:|-----:|-----:|-----:|-----:|-----:|-----:|
+| Step 4 model | `r mse5l("Step 4 model", 1)` | `r mse5l("Step 4 model", 2)` | `r mse5l("Step 4 model", 3)` | `r mse5l("Step 4 model", 4)` | `r mse5l("Step 4 model", 5)` | `r mse5("Step 4 model")` | `r mse5("Step 4 model", "mse_day15")` |
+| Ridge | `r mse5l("Ridge", 1)` | `r mse5l("Ridge", 2)` | `r mse5l("Ridge", 3)` | `r mse5l("Ridge", 4)` | `r mse5l("Ridge", 5)` | `r mse5("Ridge")` | `r mse5("Ridge", "mse_day15")` |
+| Lasso | `r mse5l("Lasso", 1)` | `r mse5l("Lasso", 2)` | `r mse5l("Lasso", 3)` | `r mse5l("Lasso", 4)` | `r mse5l("Lasso", 5)` | `r mse5("Lasso")` | `r mse5("Lasso", "mse_day15")` |
+| **Elastic net** | `r mse5l("Elastic net", 1)` | `r mse5l("Elastic net", 2)` | `r mse5l("Elastic net", 3)` | `r mse5l("Elastic net", 4)` | `r mse5l("Elastic net", 5)` | **`r mse5("Elastic net")`** | `r mse5("Elastic net", "mse_day15")` |
+
+-   **All three penalized models beat the Step 4 model;** elastic net is best by a little. Gain over Step 4: **`r fmt(cmp5$gain)` ± `r fmt(cmp5$se)`**, better in `r cmp5$years_improved` of 10 years.
+-   **The gain is at leads 1-3:** separate slopes for each nearby airport carry the weather that's arriving. At lead 5, little is left to gain.
+-   **Next (Step 6):** checks on the final candidate, forward and backward in time.
