@@ -827,3 +827,45 @@ weather_clean |>
 weather_clean <- weather_clean |>
   mutate(CloudCover = replace(CloudCover, !(CloudCover %in% 0:8), NA))
 ```
+
+# 11. WindDirDegrees
+
+**What it is.** The wind direction for the day in degrees (0-360). 0 and 360 both mean north (almost all north days are stored as 360).
+
+**What we found.**
+
+- **-1 is a missing-value code (1,813 rows).** Almost all of them are at ORD (892) and TTN (871), inside those airports' gap periods. Wind speed on those days looks normal (median Mean wind 7 mph, the same as on other days), so they weren't calm days. On the few fully calm days (Max = Mean = 0), the direction is also -1 in most cases, which makes sense: there is no direction without wind.
+- There are no other negative values and nothing above 360.
+- Direction is a **circle**: 359° and 1° are only 2° apart, but as plain numbers they look 358 apart.
+
+**Decision.** -1 → `NA`. We also add `wind_dir_sin` and `wind_dir_cos`, which describe the direction without that wrap-around problem; those are the ones to put in a model. We keep the raw degrees too, for grouping into directions (N/E/S/W) or plotting.
+
+```{r}
+# Where is -1?
+weather_clean |>
+  filter(WindDirDegrees == -1) |>
+  count(airport, sort = TRUE) |>
+  head(5)
+
+# -1 days are not calm days
+weather_clean |>
+  group_by(dir_is_minus1 = WindDirDegrees == -1) |>
+  summarise(days = n(),
+            median_mean_wind = median(Mean.Wind.SpeedMPH, na.rm = TRUE))
+
+# Fully calm days: direction is usually -1
+weather_clean |>
+  filter(Max.Wind.SpeedMPH == 0, Mean.Wind.SpeedMPH == 0) |>
+  count(dir_is_minus1 = WindDirDegrees == -1)
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(
+    # -1 is a missing code (mostly ORD/TTN gap periods), not calm days
+    WindDirDegrees = na_if(WindDirDegrees, -1L),
+    # Circular variable: use sin/cos in models instead of raw degrees
+    wind_dir_sin = sin(WindDirDegrees * pi / 180),
+    wind_dir_cos = cos(WindDirDegrees * pi / 180)
+  )
+```
