@@ -68,3 +68,34 @@ Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). T
 -   **Precipitation:** LCK in every year, MYR from 2010.
 :::
 ::::
+
+## What we changed
+
+\small
+
+| Variable             | What changed                                    | How                                  |
+|----------------------|-------------------------------------------------|--------------------------------------|
+| Temperature          | 3 rows fixed (glued digits), 24 rows flagged    | All three columns `NA`               |
+| Dew point            | 33 rows                                         | All three columns `NA`               |
+| Humidity             | 74 rows (0% placeholders, broken order)         | All three columns `NA`               |
+| Pressure             | 11 Max and 12 Min values                        | Only the bad side `NA`; Mean kept    |
+| Wind speed, gust     | 136 rows, 439 values                            | `NA`                                 |
+| Precipitation        | Blanks, MYR 2010-2014, all of LCK, 999 code     | `NA`; new rain yes/no column         |
+| Visibility           | About 310 values above 10 miles                 | Capped at 10                         |
+| Cloud, wind dir.     | 2 impossible values; 1,813 codes of -1          | `NA`                                 |
+| Events               | Text like `Fog-Rain`                            | 7 yes/no columns                     |
+
+\normalsize
+
+-   Rows never change: 357,896 before and after.
+-   **Pressure is our most useful local weather input** (Step 3). Its Mean is never touched: we only removed 23 one-sided Max/Min spikes.
+
+## Why we don't use `na.omit()`
+
+`na.omit()` drops every row with at least one `NA`, in any column.
+
+-   It would drop **29,068 rows (8.1%)**.
+-   **21,358 of them are lost only because gust is missing.** Everything else on those days is fine.
+-   **The rows left would be biased:** it drops 20-22% of rows in 2005-2006 but only 4-7% later, and the dropped days are calmer (median wind 5 mph, against 7 mph).
+
+**Instead:** each analysis drops `NA`s only in the columns it uses, for example `drop_na(Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF)`.
