@@ -793,3 +793,37 @@ weather_clean <- weather_clean |>
   ) |>
   select(-gust_bad)
 ```
+
+# 10. CloudCover
+
+**What it is.** An integer from 0 to 8. It looks like **oktas** (the sky split into eighths: 0 = clear, 8 = overcast). There's no official definition, but it fits Events well: the average is lowest on days with no events and highest on rain and snow days.
+
+**What we found.**
+
+- Two impossible values: -398 and -393.
+- **0 doesn't always mean clear.** Automated sensors only see clouds below about 12,000 ft. Some days have rain but CloudCover 0 (high-based showers at TUS, RAP, MAF, ...), and the share of 0 days varies a lot by airport (about 70% at TUS vs. only a few percent at DEN or DTW). So raw values are hard to compare across airports. Our models compare each airport with its own seasonal normal, which takes care of most of this.
+
+**Decision.** Anything outside 0-8 → `NA` (2 rows).
+
+```{r}
+weather_clean |> count(CloudCover)
+
+# Share of 0 differs a lot by airport
+cloud_zero <- weather_clean |>
+  group_by(airport) |>
+  summarise(share_zero = mean(CloudCover == 0, na.rm = TRUE)) |>
+  arrange(desc(share_zero))
+head(cloud_zero, 3)
+tail(cloud_zero, 3)
+
+# Rain days with CloudCover 0
+weather_clean |>
+  filter(CloudCover == 0, Precipitation %in% TRUE) |>
+  count(airport, sort = TRUE) |>
+  head(5)
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(CloudCover = replace(CloudCover, !(CloudCover %in% 0:8), NA))
+```
