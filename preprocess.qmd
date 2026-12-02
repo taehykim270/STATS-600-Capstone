@@ -580,7 +580,7 @@ We define `up = Max - Mean` and `down = Mean - Min` (rounded to 2 decimals to av
 - Min → `NA` if `down > 0.85 & up < 0.3` (10 rows)
 - Max and Min → `NA` on two days from a hand-made list (see below)
 
-**Checking the rule against nearby airports.** A real storm also shows up at nearby airports. For each of the 19 flagged values, we looked at the airports within 400 km on the same day. Apart from Sandy, the neighbours all had a calm day (Max - Min of at most 0.43, against 0.9-2.3 at the flagged airport). So every flagged value is a single-station error, including BUF 2009-02-09. The cutoffs 0.85 and 0.3 were picked by looking at the data. Real storms can also look one-sided up to about 0.78 (for example BOS and PVD on 2014-02-14), but they come in pairs of nearby airports, not at one airport alone.
+**Checking the rule against nearby airports.** A real storm also shows up at nearby airports. For each of the 19 flagged values, we looked at the airports within 400 km on the same day. Apart from Sandy, the neighbors all had a calm day (Max - Min of at most 0.43, against 0.9-2.3 at the flagged airport). So every flagged value is a single-station error, including BUF 2009-02-09. The cutoffs 0.85 and 0.3 were picked by looking at the data. Real storms can also look one-sided up to about 0.78 (for example BOS and PVD on 2014-02-14), but they come in pairs of nearby airports, not at one airport alone.
 
 **Two errors the rule misses.** On AMA 2005-05-23 (30.63 / 29.70 / 28.36) and CHS 2009-06-23 (30.32 / 29.72 / 28.82), **both** Max and Min are far from the Mean, so the rule doesn't fire. But nearby airports were calm that day (Max - Min of at most 0.19 and 0.14), and so were the days before and after at the same airport. The Mean looks fine. **Decision:** set Max and Min to `NA` on these two days and keep the Mean.
 
@@ -637,4 +637,49 @@ weather_clean <- weather_clean |>
     Min.Sea.Level.PressureIn = replace(Min.Sea.Level.PressureIn, slp_min_bad %in% TRUE, NA)
   ) |>
   select(-c(slp_up, slp_down, slp_known, slp_max_bad, slp_min_bad))
+```
+
+# 7. Max/Mean/Min.VisibilityMiles
+
+**What it is.** Daily max, mean and min visibility in miles.
+
+**What we found.**
+
+- **10 means "10 miles or more".** Automated stations (ASOS) report anything 10 miles or above as 10. The share of values that are exactly 10: Max 97.7%, Mean 61.9%, Min 42.0%. So Max visibility carries almost no information, and Mean visibility is biased low.
+- **About 310 values are above 10** (11-20, mostly 15 and 20), almost all at MYR and UNV. Human observers report in bigger steps above 10 miles, so these are probably human observations rather than errors. They just don't match the other airports.
+- **0 is real.** 84% of days with Min visibility 0 also have Fog in Events. The original observations are fractions of a mile, so a stored 0 roughly means "under 1 mile". Even Max = 0 (28 days, fog all day, mostly GEG and SEA in winter) comes with Fog in Events every time.
+- Min ≤ Mean ≤ Max holds everywhere, and there are no negative values.
+
+**Decision.** Cap all three columns at 10, so every airport uses the same scale.
+
+**Other options.** *Set values above 10 to `NA`:* that would throw away the fact that visibility was good that day.
+
+```{r}
+vis_cols <- c("Max.VisibilityMiles", "Mean.VisibilityMiles", "Min.VisibilityMiles")
+
+# Values above 10, by airport
+weather_clean |>
+  filter(Max.VisibilityMiles > 10 | Mean.VisibilityMiles > 10 | Min.VisibilityMiles > 10) |>
+  count(airport, sort = TRUE)
+
+# Share of values exactly at 10
+weather_clean |>
+  summarise(across(all_of(vis_cols), \(x) mean(x == 10, na.rm = TRUE)))
+
+# Visibility 0 usually comes with fog
+weather_clean |>
+  filter(Min.VisibilityMiles == 0) |>
+  summarise(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
+
+weather_clean |>
+  filter(Max.VisibilityMiles == 0) |>
+  summarise(days = n(), share_with_fog = mean(ev_fog, na.rm = TRUE))
+```
+
+```{r}
+weather_clean <- weather_clean |>
+  mutate(
+    # ASOS reports 10+ miles as 10; cap human-observed values (11-20) the same way
+    across(all_of(vis_cols), \(x) pmin(x, 10L))
+  )
 ```
