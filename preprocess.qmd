@@ -1,0 +1,83 @@
+---
+title: "Data Preprocessing: Weather Underground Airport Data (2005-2014)"
+format:
+  html:
+    toc: true
+editor: visual
+---
+
+# About this file
+
+**What this file does.** It cleans `weather.rda` and saves the result as `data.rda`. The analysis files only need to run `load("data.rda")`, which gives a data frame called `weather_clean`.
+
+**Where the data comes from.** Daily summaries from **Weather Underground** (wunderground.com) for 98 US airports, 2005-01-01 to 2014-12-31. Each airport has 22 daily variables (temperature, dew point, humidity, pressure, visibility, wind, precipitation, cloud cover, events).
+
+Weather Underground does not publish official definitions for these columns. When this file explains what a column means, that comes from standard NWS/ASOS (US airport weather station) reporting rules plus patterns we saw in the data. These are educated guesses, not official documentation.
+
+**Why we care.** The project goal is to predict daily Max/Mean/Min temperature for days 16-20 of each month, using days 1-15, for 15 target airports (MSE is the score). Temperature is the most important variable, but the other variables (and the other 83 airports) can be useful as predictors, so we clean everything.
+
+**Ground rules we followed.**
+
+1.  **A bad value becomes `NA`; we never delete rows.** Deleting a row because one column is wrong would also throw away the good values in the other columns on that day.
+2.  **If we can't tell which value is wrong**, we set all related columns to `NA` (for example, when Min \> Mean for temperature). **If we can tell**, we only set that one value to `NA` (for example, a pressure spike on the Max side only).
+3.  **Real extreme weather stays.** Hurricanes, record lows and floods are real, so we keep them even when they look like outliers.
+4.  **No `na.omit()` here.** Each analysis should drop `NA`s only for the columns it actually uses (`tidyr::drop_na(col1, col2, ...)`). The last section explains why.
+
+**How each section is organized.** For each variable: (1) a short explanation of what we found, what we decided, and the other options we considered, (2) a chunk that **only shows** the problem rows (nothing is changed there), and (3) a chunk that does the actual cleaning.
+
+```{r}
+#| message: false
+
+library(tidyr)
+library(dplyr)
+library(stringr)
+library(skimr)
+
+# The 15 airports we have to predict (used only to check how issues affect them)
+target_airports <- c("ABQ", "ATL", "BOS", "DEN", "DFW", "DLH", "DTW", "EYW",
+                     "IAD", "LAN", "LAX", "SEA", "SFO", "SLC", "TVC")
+```
+
+# 0. Load and reshape
+
+**What we found.** `weather` is a wide data frame: 3,652 rows (one per day; the date is stored in the row names) and 2,156 columns (98 airports × 22 variables). Column names look like `DTW_Max.TemperatureF`. The dots come from R's `read.csv()`, which replaced the spaces in the original names.
+
+One annoying detail: `PrecipitationIn` does not have the same type at every airport. It is a factor at 87 airports, character at 7, and numeric at 4 (HFD, FOE, LCK, UNV). `Events` is a factor at 97 airports and character at TTN.
+
+**What we do.** We turn every `PrecipitationIn` and `Events` column into character first, so that all airports stack together cleanly. Then we reshape to long format: one row per airport per day (3,652 × 98 = 357,896 rows). We don't change any values in this step.
+
+```{r}
+load("weather.rda")
+
+dim(weather)
+
+# PrecipitationIn has different types at different airports
+weather |>
+  select(ends_with("_PrecipitationIn")) |>
+  sapply(class) |>
+  table()
+```
+
+```{r}
+weather_clean <- weather |>
+  tibble::rownames_to_column("date") |>
+  mutate(
+    date = as.Date(date),
+    # Make the mixed-type columns character so all airports stack together
+    across(ends_with("_PrecipitationIn"), as.character),
+    across(ends_with("_Events"), as.character)
+  ) |>
+  pivot_longer(
+    cols = -date,
+    names_to = c("airport", ".value"),
+    names_pattern = "^([A-Z]{3})_(.*)$"
+  ) |>
+  select(date, airport, everything())
+
+dim(weather_clean)            # should be 357896 x 24
+n_distinct(weather_clean$date) # 3652 days, no gaps
+```
+
+```{r}
+skim(weather_clean)
+```
