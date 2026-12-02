@@ -869,3 +869,71 @@ weather_clean <- weather_clean |>
     wind_dir_cos = cos(WindDirDegrees * pi / 180)
   )
 ```
+
+# 12. Final check and save
+
+**Column order.** We put the precipitation columns next to each other so the data is easier to read.
+
+**Why no `na.omit()`.** The chunk below shows how many rows `na.omit()` would remove. It's about 29,000 rows (8%). Most of them are lost because of a single variable (mostly `Max.Gust.SpeedMPH`, then precipitation at MYR/LCK), even though everything else on those days is fine. And because gust `NA`s are concentrated on calm days and in 2005-2006, the rows that survive would be biased. Use `drop_na()` with only the columns you need:
+
+``` r
+load("data.rda")
+model_data <- weather_clean |>
+  drop_na(Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF)
+```
+
+**Summary of changes**
+
+| Variable | What changed | How |
+|----|----|----|
+| Events | Turned into 7 TRUE/FALSE columns | 1,095 `NA` days stay `NA` |
+| PrecipitationIn | Blanks (4), MYR 2010-2014, all of LCK, one 999 | `NA`; new columns `Precipitation`, `trace_recorded` |
+|  | RAP 2008-11-06 (7.29 inches) | Amount `NA`; `Precipitation` stays TRUE |
+| Temperature | 3 rows fixed (glued digits), 24 rows flagged | All three columns `NA` |
+| Dew point | 33 rows | All three columns `NA` |
+| Humidity | 74 rows | All three columns `NA` |
+| Sea-level pressure | Max 11, Min 12 | Only the bad side `NA` (both on 2 days) |
+| Visibility | About 310 values above 10 | Capped at 10 |
+| Wind speed | 95 rows (both) + 41 rows (Max only) | `NA` |
+| Gust | 439 rows | `NA` |
+| CloudCover | 2 rows | `NA` |
+| WindDirDegrees | 1,813 rows with -1 | `NA`; new sin/cos columns |
+
+The number of rows doesn't change: 357,896.
+
+```{r}
+weather_clean <- weather_clean |>
+  relocate(Precipitation, trace_recorded, .after = PrecipitationIn)
+
+dim(weather_clean)
+
+# NA count for every column
+colSums(is.na(weather_clean))
+
+# How many rows na.omit() would keep (just to show; we do NOT use it)
+nrow(weather_clean)
+nrow(na.omit(weather_clean))
+
+# Target airports: days with missing temperature
+weather_clean |>
+  filter(airport %in% target_airports) |>
+  group_by(airport) |>
+  summarise(temp_NA_days = sum(is.na(Mean.TemperatureF))) |>
+  filter(temp_NA_days > 0)
+```
+
+```{r}
+skim(weather_clean)
+```
+
+```{r}
+save(weather_clean, file = "data.rda")
+```
+
+# Cleaning the validation data
+
+The validation data needs the same cleaning, and `predict.R` does it with the same rules where it can:
+
+- **General rules carry over unchanged:** ranges, order checks, the -1 / 999 / 0% codes, the pressure one-sided spikes, the wind and gust checks, and the visibility cap. LCK's precipitation is `NA` in every year (the column is a placeholder), and MYR's from 2010 on (its dry days stopped being recorded).
+- **Two temperature rules become general:** glued digits are fixed by keeping the leading digits that agree with the Mean (or `NA` if none do), and the four known temperature errors are replaced by "Max - Min \> 65°F", which catches the same four days in 2005-2014 (see Section 3).
+- **The other hand-made lists don't carry over:** the known errors for humidity and pressure, and RAP 2008-11-06, name specific 2005-2014 days.
