@@ -43,6 +43,12 @@ r3      <- \(b, col) s3$results[[col]][s3$results$block == b]
 lead3   <- score(filter(s3$cells, method %in% c("M4", s3$step3_final)), lead)
 mse3l   <- \(m, h) fmt(lead3$mse[lead3$method == m & lead3$lead == h], 1)
 mse3    <- \(m, col = "mse") fmt(score(filter(s3$cells, method == m))[[col]], 1)
+s4      <- readRDS(file.path(results_dir, "step4.rds"))
+r4      <- \(b, col) s4$results[[col]][s4$results$block == b]
+lead4   <- score(filter(s4$cells, method %in% c("S3", s4$step4_final)), lead)
+mse4l   <- \(m, h) fmt(lead4$mse[lead4$method == m & lead4$lead == h], 1)
+mse4    <- \(m, col = "mse") fmt(score(filter(s4$cells, method == m))[[col]], 1)
+tune4   <- \(b, k) s4$tuning |> filter(block == b, setting == k)
 ```
 
 # Data and cleaning
@@ -388,3 +394,49 @@ The two checks disagree twice, in opposite directions:
 
 -   **Step 3 model:** M4 + blocks A-E + the day before. MSE `r mse3("M4")` → `r mse3(s3$step3_final)` (day-15: `r mse3("M4", "mse_day15")` → `r mse3(s3$step3_final, "mse_day15")`).
 -   **Next (Step 4):** weather moves, so other airports may help at longer leads, where local weather adds little.
+
+# Step 4: Nearby airports
+
+## The inputs: what other airports tell us
+
+Weather moves from place to place, so other airports may show what is coming. From each other airport we take **Mean temperature and Mean pressure**: the departure from normal on the start day, and its change from the day before.
+
+\small
+
+| Block                     | Inputs                                                                |
+|---------------------------|-----------------------------------------------------------------------|
+| G. Nearest airports | The $k$ nearest airports, each as a separate input; $k$ = 1, 3, 5 or 10 |
+| I. Pressure gradient | East-west and north-south slope of pressure across the target and its 5 nearest airports |
+| H. Upwind airports | The average over airports to the **west**, in 3 distance bands |
+| J. National components | Principal components of all airports (temperature and pressure, level and change); $n$ = 2, 4, 8 or 16 of each |
+
+\normalsize
+
+-   $k$ and $n$: the smallest setting within 2 SE of the best one. The order of the blocks was fixed in advance.
+-   Missing values at other airports count as "normal for that day" (departure 0).
+
+## Nearest vs upwind, for one target (Detroit)
+
+![](figures/step4_map.pdf){width=86%}
+
+-   **Upwind** = bearing 225°-315° (west-southwest to west-northwest), averaged within each distance band.
+-   Weather in the US mostly moves from west to east, so the west shows what is coming.
+
+## Results
+
+![](figures/step4_gain.pdf){width=66%}
+
+-   **All four blocks pass. Upwind airports help most** (`r fmt(r4("H", "gain"))`, in 10 of 10 years).
+-   **The pressure gradient adds only a little** (`r fmt(r4("I", "gain"))`): it is almost a combination of the nearest airports' pressures, which are already in.
+-   **The largest settings won:** $k$ = 10 (gain `r fmt(tune4("G", 10)$gain)`, against `r fmt(tune4("G", 1)$gain)` for $k$ = 1) and $n$ = 16 (`r fmt(tune4("J", 16)$gain)`, against `r fmt(tune4("J", 2)$gain)` for $n$ = 2).
+
+## The gain now reaches longer leads
+
+| | Lead 1 | Lead 2 | Lead 3 | Lead 4 | Lead 5 |
+|------------------|-----:|-----:|-----:|-----:|-----:|
+| Step 3 model | `r mse4l("S3", 1)` | `r mse4l("S3", 2)` | `r mse4l("S3", 3)` | `r mse4l("S3", 4)` | `r mse4l("S3", 5)` |
+| Step 4 model | `r mse4l(s4$step4_final, 1)` | `r mse4l(s4$step4_final, 2)` | `r mse4l(s4$step4_final, 3)` | `r mse4l(s4$step4_final, 4)` | `r mse4l(s4$step4_final, 5)` |
+
+-   Local weather (Step 3) helped mostly 1 day ahead. **Other airports help 2-5 days ahead too:** weather from far away takes days to arrive.
+-   **Step 4 model:** MSE `r mse4("S3")` → `r mse4(s4$step4_final)` (day-15: `r mse4("S3", "mse_day15")` → `r mse4(s4$step4_final, "mse_day15")`).
+-   **Next (Step 5):** the largest $k$ and $n$ won, so more may help. Use **every** airport as a separate input, with a penalty to control the many coefficients.

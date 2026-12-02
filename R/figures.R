@@ -370,4 +370,61 @@ step3_gain_plot <- ggplot(step3_gain, aes(gain, label, colour = kept)) +
   theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
 save_figure(step3_gain_plot, "step3_gain", width = 5.6, height = 2.9)
 
+# 15. Step 4: nearest and upwind airports for one target (DTW) ----------------
+rad <- pi / 180
+km_from <- \(lat0, lon0, lat, lon) 6371 * 2 * asin(sqrt(sin((lat - lat0) * rad / 2)^2 +
+  cos(lat0 * rad) * cos(lat * rad) * sin((lon - lon0) * rad / 2)^2))
+bearing_from <- \(lat0, lon0, lat, lon) {
+  dl <- (lon - lon0) * rad
+  (atan2(sin(dl) * cos(lat * rad), cos(lat0 * rad) * sin(lat * rad) -
+           sin(lat0 * rad) * cos(lat * rad) * cos(dl)) / rad) %% 360
+}
+dtw <- filter(coords, code == "DTW")
+neighbours <- coords |>
+  filter(code != "DTW") |>
+  mutate(km = km_from(dtw$lat, dtw$lon, lat, lon),
+         brg = bearing_from(dtw$lat, dtw$lon, lat, lon),
+         nearest = rank(km) <= 10,
+         band = case_when(brg < 225 | brg > 315 ~ NA_character_,
+                          km < 750 ~ "0-750", km < 1500 ~ "750-1,500",
+                          km < 3000 ~ "1,500-3,000 km", TRUE ~ NA_character_),
+         band = factor(band, levels = c("0-750", "750-1,500", "1,500-3,000 km")))
+base_map <- function(title) {
+  ggplot() +
+    geom_polygon(data = states, aes(long, lat, group = group), fill = "white", colour = rule, linewidth = 0.3) +
+    coord_quickmap() +
+    labs(subtitle = title) +
+    theme_void(base_size = 12) +
+    theme(legend.position = "bottom", text = element_text(colour = ink))
+}
+nearest_map <- base_map("G. The 10 nearest airports") +
+  geom_point(data = neighbours, aes(lon, lat), colour = "#c8c8c8", size = 1.2) +
+  geom_point(data = filter(neighbours, nearest), aes(lon, lat), colour = accent, size = 2.2) +
+  geom_point(data = dtw, aes(lon, lat), colour = ink, shape = 18, size = 4) +
+  annotate("text", x = dtw$lon + 1.5, y = dtw$lat - 0.2, label = "DTW", fontface = "bold", size = 3.4, hjust = 0)
+upwind_map <- base_map("H. Upwind (west) airports, in 3 bands") +
+  geom_point(data = filter(neighbours, is.na(band)), aes(lon, lat), colour = "#c8c8c8", size = 1.2) +
+  geom_point(data = filter(neighbours, !is.na(band)), aes(lon, lat, colour = band), size = 2.2) +
+  geom_point(data = dtw, aes(lon, lat), colour = ink, shape = 18, size = 4) +
+  annotate("text", x = dtw$lon + 1.5, y = dtw$lat - 0.2, label = "DTW", fontface = "bold", size = 3.4, hjust = 0) +
+  scale_colour_manual(values = c("0-750" = "#0e3d7e", "750-1,500" = "#2370cd", "1,500-3,000 km" = "#84b9f3"),
+                      name = NULL)
+save_figure(patchwork::wrap_plots(nearest_map, upwind_map, nrow = 1), "step4_map", height = 2.9)
+
+# 16. Step 4: gain of each block (+-2 SE) --------------------------------------
+s4 <- readRDS(file.path(results_dir, "step4.rds"))
+block_labels4 <- c(G = "G. 10 nearest airports", I = "I. Pressure gradient",
+                   H = "H. Upwind airports", J = "J. 16 national components")
+step4_gain <- s4$results |>
+  mutate(label = factor(block_labels4[block], levels = rev(block_labels4)))
+step4_gain_plot <- ggplot(step4_gain, aes(gain, label)) +
+  geom_vline(xintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_errorbar(aes(xmin = gain - 2 * se, xmax = gain + 2 * se), orientation = "y",
+                width = 0.25, linewidth = 0.7, colour = accent) +
+  geom_point(size = 2.6, colour = accent) +
+  labs(x = "MSE gain over the model before it (°F², ± 2 SE)", y = NULL) +
+  theme_slides +
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+save_figure(step4_gain_plot, "step4_gain", width = 5.2, height = 2.2)
+
 cat("Figures saved in figures/\n")
