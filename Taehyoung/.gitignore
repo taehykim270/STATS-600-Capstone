@@ -3,5 +3,6 @@ analysis_files/
 analysis.html
 analysis_cache/
 
-# Large intermediate file (rebuilt by R/step5.R); the other results/*.rds files are small
+# Large intermediate files (rebuilt by R/step5.R and R/step7_weather.R); the other results/*.rds files are small
 results/step5_forecasts.rds
+results/step7_weather_forecasts.rds

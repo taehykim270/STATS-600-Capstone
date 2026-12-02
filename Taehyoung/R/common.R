@@ -177,11 +177,16 @@ run_cv_ols <- function(formula, name, data, daily_extra = NULL,
 # Step 3: other weather at the target airport
 # ---------------------------------------------------------------------------
 
-# Departure from each airport's seasonal curve (2 harmonics)
-departure <- function(x, d) {
+# Departure from each airport's seasonal curve (2 harmonics), fitted on the `use` days
+departure <- function(x, d, use = TRUE) {
   force(x); force(d)
-  residuals(lm(x ~ sin(omega * d) + cos(omega * d) + sin(2 * omega * d) + cos(2 * omega * d),
-               na.action = na.exclude))
+  if (all(use)) {
+    return(residuals(lm(x ~ sin(omega * d) + cos(omega * d) + sin(2 * omega * d) + cos(2 * omega * d),
+                        na.action = na.exclude)))
+  }
+  S  <- cbind(1, sin(omega * d), cos(omega * d), sin(2 * omega * d), cos(2 * omega * d))
+  ok <- use & !is.na(x)
+  x - drop(S %*% qr.coef(qr(S[ok, ]), x[ok]))
 }
 
 # Average of days 2-14 before, over the available days
@@ -190,26 +195,28 @@ older_mean <- function(x) {
   replace(m, is.nan(m), NA)
 }
 
-build_daily_weather <- function() {
+# train_dates: fit the seasonal curves on these days only (default: all days)
+build_daily_weather <- function(train_dates = NULL) {
   weather_clean |>
     filter(airport %in% target_airports) |>
     arrange(airport, date) |>
-    mutate(d = as.integer(format(date, "%j")), wind_dir = WindDirDegrees * pi / 180) |>
+    mutate(d = as.integer(format(date, "%j")), wind_dir = WindDirDegrees * pi / 180,
+           use = if (is.null(train_dates)) TRUE else date %in% train_dates) |>
     group_by(airport) |>
     transmute(
       date,
-      t_Max  = departure(Max.TemperatureF, d),
-      t_Mean = departure(Mean.TemperatureF, d),
-      t_Min  = departure(Min.TemperatureF, d),
-      pressure        = departure(Mean.Sea.Level.PressureIn, d),
+      t_Max  = departure(Max.TemperatureF, d, use),
+      t_Mean = departure(Mean.TemperatureF, d, use),
+      t_Min  = departure(Min.TemperatureF, d, use),
+      pressure        = departure(Mean.Sea.Level.PressureIn, d, use),
       pressure_change = Mean.Sea.Level.PressureIn - lag(Mean.Sea.Level.PressureIn),
-      dew_point  = departure(Mean.DewPointF, d),
-      humidity   = departure(Mean.Humidity, d),
-      wind_u     = departure(Mean.Wind.SpeedMPH * sin(wind_dir), d),
-      wind_v     = departure(Mean.Wind.SpeedMPH * cos(wind_dir), d),
-      cloud      = departure(CloudCover, d),
-      visibility = departure(Mean.VisibilityMiles, d),
-      precip     = departure(PrecipitationIn, d),
+      dew_point  = departure(Mean.DewPointF, d, use),
+      humidity   = departure(Mean.Humidity, d, use),
+      wind_u     = departure(Mean.Wind.SpeedMPH * sin(wind_dir), d, use),
+      wind_v     = departure(Mean.Wind.SpeedMPH * cos(wind_dir), d, use),
+      cloud      = departure(CloudCover, d, use),
+      visibility = departure(Mean.VisibilityMiles, d, use),
+      precip     = departure(PrecipitationIn, d, use),
       rain = as.numeric(ev_rain), snow = as.numeric(ev_snow),
       fog  = as.numeric(ev_fog),  thunder = as.numeric(ev_thunder)
     ) |>

@@ -19,9 +19,14 @@ editor: visual
 |------------------------|------------------------------------------|----------|
 | `R/common.R` | Loads the data, builds the scoring set and the Step 1-3 inputs | (used by all) |
 | `R/spatial.R` | Builds the inputs from other airports (Steps 4-6) | (used by 4-6) |
-| `R/penalized.R` | Functions for the penalized models (Steps 5-6) | (used by 5-6) |
-| `R/step1.R` ... `R/step6.R` | One script per step | 2-10 min each |
-| `R/step6_older.R` | The "older days" check in Step 6 | 15-30 min |
+| `R/penalized.R` | Functions for the penalized models (Steps 5-7) | (used by 5-7) |
+| `R/departure.R` | Functions for the departure model (Step 7) | (used by 7) |
+| `R/step1.R` ... `R/step7.R` | One script per step | 2-10 min each |
+| `R/step6_older.R` | The "older days" check in Step 6 | 5-30 min |
+| `R/step7_inputs.R` | The input-curve check in Step 7 | about 2 min |
+| `R/step7_weather.R` | More weather from other airports in Step 7 | about 10 min |
+| `R/step7_average.R` | Averaging two models in Step 7 | seconds |
+| `R/step7_missing.R` | The missing-value check in Step 7 | about 5 min |
 | `run_all.sh` | Runs all steps in order | about 1 hour |
 
 To rebuild the results, run from the `Taehyoung` folder:
@@ -44,7 +49,8 @@ library(tidyr)
 library(ggplot2)
 source("R/helpers.R")
 
-needed <- c("step1", "step2", "step3", "step4", "step5", "step6", "step6_older")
+needed <- c("step1", "step2", "step3", "step4", "step5", "step6", "step6_older",
+            "step7", "step7_inputs", "step7_weather", "step7_average", "step7_missing")
 missing <- needed[!file.exists(file.path("results", paste0(needed, ".rds")))]
 if (length(missing) > 0) {
   stop("Run the step scripts first (sh run_all.sh). Missing: ", paste(missing, collapse = ", "))
@@ -56,6 +62,11 @@ s4 <- readRDS("results/step4.rds")
 s5 <- readRDS("results/step5.rds")
 s6 <- readRDS("results/step6.rds")
 s6o <- readRDS("results/step6_older.rds")
+s7 <- readRDS("results/step7.rds")
+s7m <- readRDS("results/step7_missing.rds")
+s7i <- readRDS("results/step7_inputs.rds")
+s7w <- readRDS("results/step7_weather.rds")
+s7a <- readRDS("results/step7_average.rds")
 
 target_airports <- c("ABQ", "ATL", "BOS", "DEN", "DFW", "DLH", "DTW", "EYW",
                      "IAD", "LAN", "LAX", "SEA", "SFO", "SLC", "TVC")
@@ -182,7 +193,7 @@ We compare it with two simple rules. Both are special cases of the model above:
 -   **Persistence:** every forecast equals the start day (weight 1 on `lag0`).
 -   **15-day mean:** every forecast equals the average of the 15 days (weight 1/15 on each day).
 
-**Missing input days.** If any of the 15 input days is missing, we drop that forecast, for every method. This affects `r s1$setup$windows_missing` of `r format(s1$setup$windows_total, big.mark = ",")` input windows (about 0.1%). In the validation year we must forecast every case, so the final model uses a fill-in rule (Step 6).
+**Missing input days.** If any of the 15 input days is missing, we drop that forecast, for every method. This affects `r s1$setup$windows_missing` of `r format(s1$setup$windows_total, big.mark = ",")` input windows (about 0.1%). In the validation year we must forecast every case, so the final model uses a fill-in rule (Step 7).
 
 ```{r}
 #| file: R/step1.R
@@ -717,7 +728,7 @@ show_table(scheme_table, "All-start-days MSE (°F²) of the two finalists under 
 
 ## Expected MSE
 
-The final model is **`r step5_final`** (Step 5). Its leave-one-year-out scores are our estimate of the validation MSE. The day-15 score matches how the validation year is scored.
+The model so far is **`r step5_final`** (Step 5). Step 7 tests a few more ideas and gives the final estimate. Its leave-one-year-out scores are our estimate of the validation MSE. The day-15 score matches how the validation year is scored.
 
 ```{r}
 final_cells <- filter(s5$cells, method == step5_final)
@@ -824,14 +835,266 @@ score(s6o$cells) |>
 -   **`r if (s6o$check$gain < 0) "Older days make the forecasts worse" else if (s6o$check$decision == "keep new terms") "Older days help" else "Older days do not help"`**: the MSE changes by `r fmt(-s6o$check$gain)` (standard error `r fmt(s6o$check$se)`), and the larger model is better in `r s6o$check$years_improved` of 10 years.
 -   This agrees with Step 3 (block F2) and extends it to other airports and to separate days. **The final model keeps the start day and the day before.**
 
-## Final model and forecasting the validation year
+## Next step
 
-`R/step6.R` refits the final model on all ten years and saves everything needed for forecasting in `final_models.rds`. The script `predict.R` uses it to forecast the validation year:
+-   **Model to beat:** `r step5_final` from Step 5, day-15 MSE `r fmt(expected$mse_day15, 1)`.
+-   **Step 7:** test ideas from Rumi's separate study on this model.
+
+# Step 7: Ideas from Rumi's study
+
+Rumi built a separate model with the same scoring set-up (leave one year out with a 30-day gap, all start days, the 2-SE rule). We test four of her ideas on our model: predicting the departure from normal, more weather from other airports, the order fix at leads 3-5, and her rule for missing temperatures. Each is kept only if it passes our rule.
+
+## Predict the departure from normal
+
+**Model.** The current model predicts the temperature in °F, and the seasonal terms (not penalized) handle the season. The new design:
+
+1.  Subtract the airport's **normal** (its 2-harmonic seasonal curve, as in Step 2) from the 15 past target temperatures and from the target.
+2.  Predict this **departure** with the same inputs and the same elastic net. The seasonal terms are no longer needed.
+3.  Add the normal of the target day back.
+
+**Why it might help.** For days far ahead, the best guess is close to the normal. In the new design a stronger penalty pulls the forecast toward the normal, which is a natural fallback. In the current design it pulls toward a less natural level.
+
+We fit the normal in two ways: on **all ten years**, as our input departures in Steps 3-5 are, and on **each fold's training days only**. $\lambda$ is chosen again with our rule for each version (the path stops at index 16, as in Step 6).
+
+```{r}
+#| file: R/departure.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/departure.R)"
+```
+
+```{r}
+#| file: R/step7.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/step7.R)"
+```
+
+```{r}
+models7 <- c("Current model", s7$versions[["all"]], s7$versions[["fold"]])
+labels7 <- c("Current model", "Departure, normal from all years", "Departure, normal from training years")
+lambda7 <- c(s7$current_lambda, s7$chosen_lambda[["all"]], s7$chosen_lambda[["fold"]])
+score(s7$cells) |>
+  mutate(order = match(method, models7)) |>
+  arrange(order) |>
+  transmute(Model = labels7[order], Lambda = as.character(signif(lambda7[order], 2)),
+            `All-start-days MSE` = mse, `Day-15 MSE` = mse_day15) |>
+  show_table("Step 7: predicting the departure from normal (same forecasts for all models).", digits = 2)
+
+bind_rows(mutate(s7$check_all, Normal = "All years"), mutate(s7$check, Normal = "Training years")) |>
+  transmute(`Normal fitted on` = Normal, Lead = lead, `MSE gain` = gain, `Std. error` = se,
+            `Years better` = paste(years_improved, "/ 10"), Decision = decision) |>
+  show_table("Gain of each departure model over the current model, by lead.", digits = 2)
+
+g7 <- \(tab, h = "All") filter(tab, lead == h)
+```
+
+**What we found.**
+
+-   **With the normal from all years, the departure model looks better**: gain `r fmt(g7(s7$check_all)$gain)` (standard error `r fmt(g7(s7$check_all)$se)`), better in `r g7(s7$check_all)$years_improved` of 10 years, and the gain grows with the lead (`r fmt(g7(s7$check_all, "1")$gain)` at lead 1, `r fmt(g7(s7$check_all, "5")$gain)` at lead 5).
+-   **But that normal has seen the held-out year.** If the held-out year is warmer than usual, the curve moves a little toward it, and the forecast (normal + predicted departure) gets this information for free. The longer the lead, the more the forecast relies on the normal, so this leak helps more at long leads.
+-   **With the normal from the training years only (the honest test), the gain disappears**: `r fmt(g7(s7$check)$gain)` (standard error `r fmt(g7(s7$check)$se)`), better in `r g7(s7$check)$years_improved` of 10 years. **`r if (s7$use_departure) "The departure model passes our rule, so the final model predicts the departure." else "This is a tie, so we keep the current model."`**
+-   Rumi fitted her normal on training days only, so her result is not a leak. It simply does not carry over to our model, which already has unpenalized seasonal terms.
+-   **Lesson:** anything fitted on data, even a seasonal curve, must be fitted inside each fold. We check our inputs next.
+
+## Input curves fitted inside each fold
+
+Our inputs in Steps 3-5 (local weather, other airports) are also departures from seasonal curves fitted on all ten years. Does this leak too?
+
+-   **Steps 3-4 (OLS): no.** Fitting a curve on different days moves each input by a seasonal curve, $x_j - (a + b \sin + c \cos + \dots)$. Every model already has its own seasonal terms for each airport, so the regression simply moves those terms and the forecasts stay the same. (The only exception is a day where a missing input was set to 0, which is rare.)
+-   **Step 5 (penalized): almost no.** The same argument holds, except that the penalty uses standardized inputs, and the standard deviations change slightly.
+
+To check, we refit the final model with **every** input curve fitted on each fold's training days only, with the same $\lambda$.
+
+```{r}
+#| file: R/step7_inputs.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/step7_inputs.R)"
+```
+
+```{r}
+score(s7i$cells) |>
+  transmute(Model = method, `All-start-days MSE` = mse, `Day-15 MSE` = mse_day15) |>
+  show_table("Final model with input curves fitted on all years (current) or inside each fold.", digits = 2)
+i7 <- filter(s7i$check, lead == "All")
+```
+
+-   **The two versions are practically the same**: the MSE gain is `r signif(i7$gain, 1)` (standard error `r signif(i7$se, 1)`). A single forecast moves by `r signif(s7i$mean_change, 1)` °F on average (at most `r fmt(s7i$max_change, 2)` °F).
+-   So the input curves do not make our cross-validation optimistic, and the scores above can be trusted. We keep the simpler version (curves from all years) for the final model.
+
+## More weather from other airports
+
+Rumi's model scores better than ours at every lead: by about 1.5 at leads 1-2 and 0.5-0.7 at leads 3-5. Her main extra input is **more weather fields from other airports**. So far we use only mean temperature and mean pressure from other airports. We copy her design:
+
+| Lead | Fields | Airports |
+|------|--------|----------|
+| 1 | moisture (max/mean/min dew point and humidity), pressure and wind (max/min pressure, max/mean wind, max gust, wind direction as sine and cosine), sky (max/mean/min visibility, cloud cover), rain and events (amount, rain yes/no, trace seen so far this year, 7 event flags): 27 fields | the target airport and every airport within 1,500 km |
+| 2 | moisture, pressure and wind, sky: 17 fields | the target airport and every airport within 3,000 km |
+| 3-4 | moisture, pressure and wind: 13 fields | all 98 airports |
+| 5 | moisture, pressure and wind, sky: 17 fields | all 98 airports |
+
+-   Each field enters as its **departure from normal on the start day** and its **1-day change**, with missing values set to 0, as in Step 4. At leads 3-5 the target airport enters without the change, as in Rumi's design.
+-   These inputs are **added** to the final model's inputs.
+-   **Two separate decisions**, leads 1-2 and leads 3-5, each with its own $\lambda$ chosen with our rule.
+-   "Trace seen so far this year" counts days 1-15 of each month only, because the validation data has only those days.
+
+```{r}
+#| file: R/step7_weather.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/step7_weather.R)"
+```
+
+```{r}
+lead_table(s7w$cells, c("Current model", "More weather"),
+           c(`Current model` = "Current model", `More weather` = "More weather")) |>
+  show_table("Adding more weather from other airports: all-start-days MSE (°F²) by lead.", digits = 2)
+
+s7w$check |>
+  transmute(Group = group, Lead = lead, `MSE gain` = gain, `Std. error` = se,
+            `Years better` = paste(years_improved, "/ 10"), Decision = decision) |>
+  show_table("Gain over the current model. The decision for each group uses its \"All in group\" row.", digits = 2)
+
+w7 <- \(g, h = "All in group") filter(s7w$check, group == g, lead == h)
+nw <- \(h) format(range(s7w$n_inputs$n[s7w$n_inputs$lead == h]), big.mark = ",")
+
+# Day-15 gain of each group (yearly differences), as a check
+day15_gain <- function(leads) {
+  y <- s7w$cells |>
+    filter(lead %in% leads, method %in% c("Current model", "More weather")) |>
+    group_by(method, year) |>
+    summarise(mse = sum(sse15) / sum(n15), .groups = "drop") |>
+    pivot_wider(names_from = method, values_from = mse)
+  g <- y$`Current model` - y$`More weather`
+  c(gain = mean(g), se = sd(g) / sqrt(length(g)), better = sum(g > 0))
+}
+d12 <- day15_gain(1:2); d35 <- day15_gain(3:5)
+```
+
+**What we found.**
+
+-   **Leads 1-2: a large and clear gain**: `r fmt(w7("Leads 1-2", "1")$gain)` at lead 1 and `r fmt(w7("Leads 1-2", "2")$gain)` at lead 2, better in all 10 years. This explains most of Rumi's advantage at these leads. Weather that is coming in, such as moisture, wind and cloud nearby, tells us about tomorrow's temperature more than the national pattern does.
+-   **Leads 3-5: a small gain**: `r fmt(w7("Leads 3-5")$gain)` (standard error `r fmt(w7("Leads 3-5")$se)`), better in `r w7("Leads 3-5")$years_improved` of 10 years. It passes our rule, but only just.
+-   **Day-15 check.** On day-15 start days only, the gain is `r fmt(d12[["gain"]])` (standard error `r fmt(d12[["se"]])`) at leads 1-2, but `r fmt(d35[["gain"]])` (standard error `r fmt(d35[["se"]])`) at leads 3-5. The day-15 score uses 30 times fewer forecasts, and this difference is within its noise. Day 15 is not special, and it is already counted in the all-start-days score, so we follow our rule. The lead 3-5 gain is the least certain part of the final model.
+-   **Size.** Each model now has `r nw(1)[1]` to `r nw(1)[2]` inputs at lead 1 (more airports are within 1,500 km in the east), `r nw(2)[1]` to `r nw(2)[2]` at lead 2, `r nw(3)[1]` at leads 3-4 and `r nw(5)[1]` at lead 5. With about 3,450 forecasts per model, the penalty is essential here.
+-   Rumi chose these fields and distances with all ten years, so a small selection effect carries over to these gains.
+-   **The final model uses these inputs at `r if (all(s7w$use_weather)) "all leads" else if (any(s7w$use_weather)) paste(tolower(names(s7w$use_weather)[s7w$use_weather]), collapse = " and ") else "no lead"`.**
+
+## Averaging two models
+
+At leads 3-5 the more-weather model and the Step 5 model are almost equally good, and their errors are not identical. In that case the **average** of two forecasts is often better than either one. At leads 1-2 one model is clearly better, so averaging should not help there. We test the simple average (weights 1/2 each, not tuned) against the more-weather model, separately for leads 1-2 and leads 3-5, with our rule.
+
+We looked at this after seeing the weak lead 3-5 result above, so the test was not planned in advance. The weights are fixed, which keeps the extra optimism small.
+
+```{r}
+#| file: R/step7_average.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/step7_average.R)"
+```
+
+```{r}
+lead_table(s7a$cells, c("Step 5 model", "More weather", "Average"),
+           c(`Step 5 model` = "Step 5 model", `More weather` = "More weather", Average = "Average of the two")) |>
+  show_table("Averaging the Step 5 model and the more-weather model: all-start-days MSE (°F²) by lead.", digits = 2)
+
+s7a$check |>
+  transmute(Group = group, Lead = lead, `MSE gain` = gain, `Std. error` = se,
+            `Years better` = paste(years_improved, "/ 10"), Decision = decision) |>
+  show_table("Gain of the average over the more-weather model.", digits = 2)
+
+a7  <- \(g) filter(s7a$check, group == g, lead == "All in group")
+a15 <- \(g) filter(s7a$day15, group == g)
+```
+
+**What we found.**
+
+-   **Leads 3-5: the average is better**: gain `r fmt(a7("Leads 3-5")$gain)` (standard error `r fmt(a7("Leads 3-5")$se)`), better in `r a7("Leads 3-5")$years_improved` of 10 years, and at each lead. On day-15 start days the gain is `r fmt(a15("Leads 3-5")$gain)` (standard error `r fmt(a15("Leads 3-5")$se)`), so the day-15 concern above goes away.
+-   **Leads 1-2: the average is worse** (`r fmt(a7("Leads 1-2")$gain)`), as expected, because the more-weather model is clearly better there.
+-   One way to see it: at leads 3-5 the many new weather inputs carry a weak signal, and averaging shrinks their effects halfway toward the Step 5 model.
+-   **The final model `r if (any(s7a$use_average)) paste0("averages the two models at ", paste(tolower(names(s7a$use_average)[s7a$use_average]), collapse = " and "), " and uses the more-weather model alone at the other leads") else "does not average"`.**
+
+## Fix the order only at leads 3-5
+
+Rumi moves out-of-order forecasts (min ≤ mean ≤ max) to the closest ordered values at leads 3-5 only. In Step 6 the fix made no difference over all leads. Here we count, by lead, how often the final model's forecasts are out of order.
+
+```{r}
+s7$order_by_lead |>
+  transmute(Lead = as.character(lead), `Out of order` = out_of_order,
+            `Forecast triplets` = format(triplets, big.mark = ",")) |>
+  show_table("Final model: out-of-order forecast triplets by lead.", digits = 0)
+```
+
+-   **`r if (sum(s7$order_by_lead$out_of_order[s7$order_by_lead$lead >= 3]) == 0) "No forecast at leads 3-5 is out of order, so there is nothing to fix" else paste0("Fixing leads 3-5 changes the MSE by ", fmt(s7$order_check$gain, 3), " (", s7$order_check$decision, ")")`.** We do not add the fix.
+
+## Missing temperatures in the validation year
+
+The validation data may have missing days. The model needs all 15 past days at the target airport, so a missing temperature must be filled. Rumi found that carrying the last value forward is a poor fill when several days are missing just before the start day. We test this on our model:
+
+-   Refit the Step 5 model in each held-out year, then **hide** the max, mean and min temperature at the target airport on some days of **every** test window.
+-   Fill them by each rule and compare with the forecasts made from the real values.
+-   Rules: **carry** (last observed value), **normal**, **half** (halfway between the last observed value and the normal), and **line** (straight line between the observed days on both sides; only for gaps inside the window).
+
+```{r}
+#| file: R/step7_missing.R
+#| eval: false
+#| code-fold: true
+#| code-summary: "Show the code (R/step7_missing.R)"
+```
+
+```{r}
+s7m$table |>
+  transmute(`Hidden days` = pattern, Rule = rule, `All-start-days MSE` = mse, `Day-15 MSE` = mse_day15,
+            `Gain over first rule` = if_else(gain == 0 & se == 0, NA, gain),
+            `Std. error` = if_else(gain == 0 & se == 0, NA, se),
+            `Years better` = if_else(gain == 0 & se == 0, "", paste(years_better, "/ 10"))) |>
+  show_table("Filling hidden temperatures. \"End\" = the last days before the start day; \"Inside\" = days between observed days. The gain is over the first rule of each group.", digits = 2)
+
+m7 <- \(p, r) filter(s7m$table, pattern == p, rule == r)
+```
+
+With no hidden days the MSE is `r fmt(s7m$no_missing[["mse"]])` (day-15 MSE `r fmt(s7m$no_missing[["mse_day15"]])`).
+
+**What we found.**
+
+-   **Gap inside the window:** the straight line is best (5 hidden days: line `r fmt(m7("Inside, 5 days", "line")$mse)`, normal `r fmt(m7("Inside, 5 days", "normal")$mse)`).
+-   **One missing day at the end:** carrying the last value is best (carry `r fmt(m7("End, 1 day", "carry")$mse)`, normal `r fmt(m7("End, 1 day", "normal")$mse)`).
+-   **Two or more missing days at the end:** carrying the last value is worst. The older the last observed day, the less its departure still holds. "Half" is best or tied with the best (5 days: carry `r fmt(m7("End, 5 days", "carry")$mse)`, normal `r fmt(m7("End, 5 days", "normal")$mse)`, half `r fmt(m7("End, 5 days", "half")$mse)`).
+
+**Fill rule used in `predict.R`:** straight line between observed days; the first observed value for a gap at the start; at the end, the last observed value for one missing day and "half" for two or more; the normal if a month has no observed day. Any other missing input is set to its normal value (departure 0), as for other airports in Step 4.
+
+## Final model and expected MSE
+
+```{r}
+final_cells7 <- filter(s7a$cells, method == "Final model")
+final_year7  <- score(final_cells7, year)
+expected7    <- score(final_cells7)
+
+final_year7 |>
+  transmute(Year = as.character(year), `Day-15 MSE` = mse_day15, `All-start-days MSE` = mse) |>
+  pivot_longer(-Year, names_to = "Score") |>
+  pivot_wider(names_from = Year, values_from = value) |>
+  show_table("Final model: MSE (°F²) of each held-out year.")
+
+breakdown(final_cells7, "lead") |>
+  show_table("Final model: MSE (°F²) by lead and temperature type.")
+```
+
+-   **Final model:** elastic net regressions, one per target airport, temperature type and lead, predicting the temperature in °F.
+    -   **Leads 1-2:** the Step 5 inputs plus the weather from other airports ($\lambda$ = `r signif(s7w$chosen_lambda[["Leads 1-2"]], 2)`).
+    -   **Leads 3-5:** the average of two forecasts: the same kind of model with more weather ($\lambda$ = `r signif(s7w$chosen_lambda[["Leads 3-5"]], 2)`) and the Step 5 model ($\lambda$ = `r signif(s7$current_lambda, 2)`).
+-   **Expected validation MSE: about `r fmt(expected7$mse_day15, 1)`** (day-15 score, pooled over 2005-2014). Single years ranged from **`r fmt(min(final_year7$mse_day15), 1)` to `r fmt(max(final_year7$mse_day15), 1)`**.
+-   As in Step 6, this estimate is slightly optimistic: the design and $\lambda$ were chosen with the same folds.
+
+## Forecasting the validation year
+
+`R/step6.R` refits the Step 5 model on all ten years and saves everything needed for forecasting in `final_models.rds`. In Step 7, `R/step7_weather.R` adds the regressions that use more weather (keeping the Step 5 ones), and `R/step7_average.R` records the leads where the two are averaged. (`R/step7.R` would have replaced all regressions with the departure model, had it won.) The script `predict.R` uses this file to forecast the validation year:
 
 ``` sh
 Rscript predict.R validation.rda forecasts.csv
 ```
 
-`predict.R` cleans the new data with the general rules of `preprocess.qmd`, builds the same inputs for the 15th of each month, and writes the 2,700 forecasts. **Missing inputs in the validation year:** a missing temperature at the target airport is filled from the days before and after it (within the 15 days); any other missing input is set to its normal value (departure 0), as for other airports in Step 4.
+`predict.R` cleans the new data with the general rules of `preprocess.qmd`, fills missing values with the rule above, builds the same inputs for the 15th of each month, and writes the 2,700 forecasts.
 
-The final model has `r s6$n_final` regressions. On average each keeps `r round(s6$mean_kept)` of its `r s5$n_inputs` inputs (elastic net sets the rest to 0).
+The final model has `r s6$n_final` more-weather regressions, plus the `r 3 * 15 * length(unlist(s7a$groups[s7a$use_average]))` Step 5 regressions used for averaging. Each more-weather regression keeps on average `r paste(sapply(names(s7w$mean_kept), \(g) paste0(round(s7w$mean_kept[[g]]), " of its ", format(round(mean(s7w$n_inputs$n[s7w$n_inputs$lead %in% s7w$groups[[g]]])), big.mark = ","), " inputs at ", tolower(g))), collapse = " and ")`; elastic net sets the rest to 0.
