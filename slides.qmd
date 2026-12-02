@@ -26,6 +26,13 @@ s1 <- readRDS(file.path(results_dir, "step1.rds"))
 big  <- \(x) format(x, big.mark = ",")
 cmp1 <- compare(s1$cells, "15-day mean", "Baseline regression")
 sc1  <- score(filter(s1$cells, method == "Baseline regression"))
+step1_levels <- c("Persistence", "15-day mean", "Baseline regression", "Baseline + airport intercepts")
+step1_score  <- score(s1$cells) |> mutate(method = factor(method, levels = step1_levels)) |> arrange(method)
+ap1          <- compare(s1$cells, "Baseline regression", "Baseline + airport intercepts")
+w1           <- s1$fit_mean
+w1_lag0      <- w1$estimate[w1$term == "lag0"]
+w1_level     <- w1 |> group_by(lead) |>
+  summarise(level = estimate[term == "(Intercept)"] / (1 - sum(estimate[term != "(Intercept)"])))
 ```
 
 # Data and cleaning
@@ -187,3 +194,58 @@ Example, Step 1 baseline regression: MSE `r fmt(sc1$mse)`, SE `r fmt(sc1$se)`, d
 
 -   **Gain in year $y$** = MSE$_y$(simpler) $-$ MSE$_y$(new); $\text{SE} = \text{sd}(\text{gains}) / \sqrt{10}$. **Keep the new model only if the mean gain > 2 SE**; otherwise keep the simpler one.
 -   Example: gain `r fmt(cmp1$gain)` ± `r fmt(cmp1$se)`, better in `r cmp1$years_improved` of 10 years: keep. Pairing by year cancels what both share (2013-2014 were hard for both).
+
+# Step 1: Baseline regression
+
+## The model
+
+The simplest regression that uses everything a forecast may use, **the 15 known temperatures**:
+
+$$
+\widehat{y}_{t+h} = \beta_{0,h} + \sum_{k=0}^{14} \beta_{k,h}\, y_{t-k}
+$$
+
+-   $y_{t-k}$: the temperature $k$ days before the start day $t$. $h$: the lead (1-5).
+-   **One model per temperature type and lead** (3 × 5 = 15 models, 16 coefficients each), shared by all 15 airports. Fitted by OLS.
+-   **The two simple rules are special cases:** persistence puts weight 1 on the start day; the 15-day mean puts 1/15 on every day.
+-   A forecast with a missing input day is dropped, for every method (`r s1$setup$windows_missing` of `r big(s1$setup$windows_total)` input windows, about 0.1%).
+
+## Results
+
+:::: {.columns}
+::: {.column width="55%"}
+\small
+
+| Method | MSE | SE | Day-15 MSE |
+|------------------------------|-----:|-----:|-----:|
+| Persistence | `r fmt(step1_score$mse[1], 1)` | `r fmt(step1_score$se[1])` | `r fmt(step1_score$mse_day15[1], 1)` |
+| 15-day mean | `r fmt(step1_score$mse[2], 1)` | `r fmt(step1_score$se[2])` | `r fmt(step1_score$mse_day15[2], 1)` |
+| Baseline regression | `r fmt(step1_score$mse[3], 1)` | `r fmt(step1_score$se[3])` | `r fmt(step1_score$mse_day15[3], 1)` |
+| \ + airport intercepts | `r fmt(step1_score$mse[4], 1)` | `r fmt(step1_score$se[4])` | `r fmt(step1_score$mse_day15[4], 1)` |
+
+\normalsize
+
+-   **The regression is best at every lead.**
+-   Persistence is good only 1 day ahead. The 15-day mean is never good, but gets worse only slowly.
+-   **Airport intercepts help only a little:** `r fmt(ap1$gain)` ± `r fmt(ap1$se, 3)`.
+:::
+::: {.column width="45%"}
+![](figures/step1_lead.pdf)
+:::
+::::
+
+## What the regression learned
+
+![](figures/step1_weights.pdf){width=86%}
+
+-   **Lead 1:** the start day gets almost all the weight (`r fmt(w1_lag0[1])`), and the day before a negative one: the forecast follows the latest change. **By lead 5** the start day's weight falls to `r fmt(w1_lag0[5])` and the other 14 days share the rest. Persistence for short leads, an average for long leads.
+-   **The weights add up to slightly less than 1,** so every forecast is pulled toward about `r round(mean(w1_level$level))`°F: the same level for Key West in July and Duluth in January.
+
+## The residuals follow the seasons
+
+![](figures/step1_residuals.pdf){width=86%}
+
+\footnotesize Daily mean, lead 3, fitted on all ten years. Above zero = the forecast was too cold. \normalsize
+
+-   **Too cold in spring, too warm in autumn:** the model doesn't know the date. The pattern is large at Duluth and Denver, small at San Francisco and Key West.
+-   **Next (Step 2):** give the model the date, and test whether the seasonal cycle should differ by airport.

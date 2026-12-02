@@ -231,4 +231,49 @@ pair_right <- ggplot(pair_gain, aes(year, gain)) +
   theme_slides
 save_figure(patchwork::wrap_plots(pair_left, pair_right, nrow = 1), "score_compare", height = 2.8)
 
+# 8. Step 1: MSE by lead for the two rules and the baseline regression ---------
+step1_methods <- c("Persistence", "15-day mean", "Baseline regression")
+step1_colours <- c("Persistence" = "#f47230", "15-day mean" = muted, "Baseline regression" = accent)
+step1_lead <- score(filter(s1$cells, method %in% step1_methods), lead) |>
+  mutate(method = factor(method, levels = step1_methods))
+step1_lead_plot <- ggplot(step1_lead, aes(lead, mse, colour = method)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = step1_colours, name = NULL) +
+  scale_y_continuous(limits = c(0, 100)) +
+  labs(x = "Lead (days ahead)", y = "MSE (°F²)") +
+  theme_slides +
+  theme(legend.direction = "vertical")
+save_figure(step1_lead_plot, "step1_lead", width = 3.3, height = 3.2)
+
+# 9. Step 1: weights of the regression for the daily mean (all ten years) ----
+step1_weights <- s1$fit_mean |>
+  filter(term != "(Intercept)") |>
+  mutate(days_before = as.integer(sub("lag", "", term)))
+step1_weights_plot <- ggplot(step1_weights, aes(days_before, estimate)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_col(fill = accent, width = 0.7) +
+  facet_wrap(~ lead, nrow = 1, labeller = labeller(lead = \(x) paste("Lead", x))) +
+  scale_x_continuous(breaks = c(0, 7, 14)) +
+  labs(x = "Days before the start day (0 = start day)", y = "Weight") +
+  theme_slides +
+  theme(panel.grid.major.x = element_blank())
+save_figure(step1_weights_plot, "step1_weights", height = 2.3)
+
+# 10. Step 1: residuals against the day of the year at four airports ----------
+example_airports <- c(DLH = "Duluth (DLH)", DEN = "Denver (DEN)",
+                      SFO = "San Francisco (SFO)", EYW = "Key West (EYW)")
+step1_resid_plot <- s1$resid |>
+  mutate(airport = factor(example_airports[airport], levels = example_airports)) |>
+  ggplot(aes(day_of_year, residual)) +
+  geom_point(colour = "#c8c8c8", size = 0.3, alpha = 0.5) +
+  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = accent, linewidth = 1) +
+  facet_wrap(~ airport, nrow = 1) +
+  scale_x_continuous(breaks = c(1, 91, 182, 274), labels = c("Jan", "Apr", "Jul", "Oct")) +
+  coord_cartesian(ylim = c(-20, 20)) +
+  labs(x = "Day of the year (target day)", y = "Residual (°F)") +
+  theme_slides
+save_figure(step1_resid_plot, "step1_residuals", height = 2.3)
+
 cat("Figures saved in figures/\n")
