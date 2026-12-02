@@ -14,6 +14,20 @@ execute:
   echo: false
 ---
 
+```{r}
+#| include: false
+suppressMessages({
+  library(dplyr)
+  library(tidyr)
+})
+source("R/helpers.R")
+results_dir <- "archive/Taehyoung/results"   # TODO: switch to "results" after the rerun
+s1 <- readRDS(file.path(results_dir, "step1.rds"))
+big  <- \(x) format(x, big.mark = ",")
+cmp1 <- compare(s1$cells, "15-day mean", "Baseline regression")
+sc1  <- score(filter(s1$cells, method == "Baseline regression"))
+```
+
 # Data and cleaning
 
 ## The data
@@ -99,3 +113,77 @@ Mean temperature is almost always (Max + Min) / 2 (99.4% of days within 1°F). T
 -   **The rows left would be biased:** it drops 20-22% of rows in 2005-2006 but only 4-7% later, and the dropped days are calmer (median wind 5 mph, against 7 mph).
 
 **Instead:** each analysis drops `NA`s only in the columns it uses, for example `drop_na(Max.TemperatureF, Mean.TemperatureF, Min.TemperatureF)`.
+
+# How every model is scored
+
+## The task, in our words
+
+![](figures/score_windows.pdf){width=82%}
+
+-   **Start day:** the last day we can see. **Lead:** how many days after it we forecast (1 to 5).
+-   In the validation year the start day is always the 15th: 3 temperatures × 15 airports × 12 months × 5 leads = **2,700 forecasts**.
+
+## Two scores
+
+:::: {.columns}
+::: {.column width="45%"}
+![](figures/score_noise.pdf)
+
+\centering \footnotesize Step 1 baseline regression, MSE in each year
+:::
+::: {.column width="55%"}
+-   **Day-15 score:** the start day is always the 15th, exactly like the task. 12 start days a year, `r big(s1$setup$forecasts_day15)` forecasts over 10 years.
+-   **All-start-days score:** **every** day is a start day (about `r round(s1$setup$start_days_per_year)` a year). Same question, 15 days in and 5 out, but `r big(s1$setup$forecasts_all)` forecasts: about 30 times more.
+-   Many more forecasts means much less noise (left).
+-   **We choose between models with the all-start-days score, and report the day-15 score.**
+:::
+::::
+
+## Two rules that keep the scores honest
+
+1.  **A forecast may only use the 15 days up to the start day.** The validation data has only days 1-15 of each month, so a feature like "the last 30 days" could not be computed there.
+2.  **The whole 20-day window must lie inside one calendar year.** So start days run from January 15 to December 26. This keeps every window inside one held-out year (next slide).
+
+-   Targets with no observed temperature (`r s1$setup$missing_targets` of them) are simply not scored.
+
+## Leave one year out, with a 30-day gap
+
+![](figures/score_cv.pdf){width=85%}
+
+1.  Hold out one year (here 2010) and fit the model on the other years.
+2.  Forecast every start day of 2010 and record the errors. Repeat for all 10 years, then pool the errors.
+
+-   **The gap:** weather on December 31, 2009 is close to weather on January 1, 2010. So training also drops the 30 days on each side. All of 2010 is still scored.
+-   **Whole years, not only earlier years:** the validation year may come before or after 2005-2014, and there is no trend over 2005-2014.
+
+## Storing errors as sums: `make_cells()`
+
+Each forecast has an error $e = \text{actual} - \text{forecast}$. For each **method, held-out year, lead, month, airport and temperature type**, we keep only five sums:
+
+| Name | What it is |
+|------|------------|
+| `sse` | sum of $e^2$ over all start days |
+| `n` | number of forecasts |
+| `sse15`, `n15` | the same two, for start day = 15th only |
+| `err` | sum of $e$ |
+
+-   **Any MSE is then exact:** add up the sums you need, then divide. For example, the MSE at lead 1 is $\sum \texttt{sse} / \sum \texttt{n}$ over all lead-1 rows.
+-   `r big(s1$setup$forecasts_all)` forecasts per method become 27,000 rows (10 × 5 × 12 × 15 × 3). That's why `results/` stays small.
+
+## `score()`: one model's numbers
+
+For one method, with $y$ = held-out year (2005-2014):
+
+-   **MSE** (all start days): $\dfrac{\sum_y \texttt{sse}_y}{\sum_y \texttt{n}_y}$, all errors pooled.
+-   **Standard error:** first one MSE per year, $\text{MSE}_y = \texttt{sse}_y / \texttt{n}_y$. Then $\text{SE} = \text{sd}(\text{MSE}_{2005}, \dots, \text{MSE}_{2014}) / \sqrt{10}$.
+-   **Day-15 MSE:** $\sum \texttt{sse15} / \sum \texttt{n15}$.
+-   **Bias:** $\sum \texttt{err} / \sum \texttt{n}$, the mean error. Positive means the forecasts are too low on average.
+
+Example, Step 1 baseline regression: MSE `r fmt(sc1$mse)`, SE `r fmt(sc1$se)`, day-15 MSE `r fmt(sc1$mse_day15)`, bias `r fmt(sc1$bias, 3)`.
+
+## `compare()`: our decision rule
+
+![](figures/score_compare.pdf){width=70%}
+
+-   **Gain in year $y$** = MSE$_y$(simpler) $-$ MSE$_y$(new); $\text{SE} = \text{sd}(\text{gains}) / \sqrt{10}$. **Keep the new model only if the mean gain > 2 SE**; otherwise keep the simpler one.
+-   Example: gain `r fmt(cmp1$gain)` ± `r fmt(cmp1$se)`, better in `r cmp1$years_improved` of 10 years: keep. Pairing by year cancels what both share (2013-2014 were hard for both).

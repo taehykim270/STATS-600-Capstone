@@ -8,6 +8,8 @@ dir.create("figures", showWarnings = FALSE)
 
 load("data.rda")                          # weather_clean
 coords <- read.csv("coordinates.csv")     # code, name, lat, lon for the 98 airports
+source("R/helpers.R")                     # score(), compare()
+results_dir <- "archive/Taehyoung/results"   # TODO: switch to "results" after the rerun
 
 target_airports <- c("ABQ", "ATL", "BOS", "DEN", "DFW", "DLH", "DTW", "EYW",
                      "IAD", "LAN", "LAX", "SEA", "SFO", "SLC", "TVC")
@@ -137,5 +139,96 @@ missing_plot <- ggplot(missing_share, aes(year, factor(variable, levels = row_or
   theme_slides +
   theme(panel.grid.major = element_blank(), legend.position = "none")
 save_figure(missing_plot, "missing_by_year", width = 4.1, height = 3.4)
+
+# 4. Scoring: the forecast window (15 days in, 5 days out) ---------------------
+# Row 1 is the task (start day = the 15th); rows 2-4 slide the same window along.
+window_rows <- tibble(row = c("Day-15 score\n(the task)", "All start days", " ", "  "),
+                      start = c(15, 9, 10, 11))
+window_days <- window_rows |>
+  rowwise() |>
+  reframe(row, start, day = (start - 14):(start + 5)) |>
+  mutate(part = case_when(day < start ~ "Input (15 days)",
+                          day == start ~ "Input (15 days)",
+                          TRUE ~ "Forecast (leads 1-5)"),
+         row = factor(row, levels = rev(window_rows$row)))
+window_plot <- ggplot(window_days, aes(day, row)) +
+  geom_tile(aes(fill = part), colour = "white", linewidth = 0.8, height = 0.7) +
+  geom_tile(data = filter(window_days, day == start), fill = NA, colour = ink,
+            linewidth = 0.6, height = 0.7) +
+  geom_text(data = filter(window_days, day > start), aes(label = day - start),
+            size = 3, colour = "white") +
+  annotate("text", x = 15, y = 4.62, label = "start day", size = 3.4, colour = ink, vjust = 0) +
+  scale_fill_manual(values = c("Input (15 days)" = "#c8c8c8", "Forecast (leads 1-5)" = accent),
+                    breaks = c("Input (15 days)", "Forecast (leads 1-5)"), name = NULL) +
+  scale_x_continuous(breaks = c(1, 5, 10, 15, 20, 25), name = "Day of the month") +
+  coord_cartesian(xlim = c(-5, 26), ylim = c(0.6, 4.9), clip = "off") +
+  labs(y = NULL) +
+  theme_slides +
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+save_figure(window_plot, "score_windows", height = 2.6)
+
+# 5. Scoring: leave one year out, with a 30-day gap (2010 held out) -----------
+cv_days <- tibble(date = seq(as.Date("2008-07-01"), as.Date("2012-06-30"), by = "day")) |>
+  mutate(role = case_when(format(date, "%Y") == "2010" ~ "Held out: scored",
+                          date >= as.Date("2009-12-02") & date <= as.Date("2011-01-30") ~ "Gap: not used",
+                          TRUE ~ "Training"),
+         role = factor(role, levels = c("Training", "Gap: not used", "Held out: scored")))
+cv_plot <- ggplot(cv_days, aes(date, 1, fill = role)) +
+  geom_tile(height = 0.5) +
+  annotate("text", x = as.Date("2009-11-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 1, colour = ink) +
+  annotate("text", x = as.Date("2011-02-15"), y = 1.45, label = "30 days", size = 3.4, hjust = 0, colour = ink) +
+  scale_fill_manual(values = c("Training" = "#c8c8c8", "Gap: not used" = "#f2f2f2",
+                               "Held out: scored" = accent), name = NULL) +
+  scale_x_date(date_breaks = "1 year", date_labels = "Jan %Y") +
+  scale_y_continuous(limits = c(0.6, 1.6)) +
+  labs(x = NULL, y = NULL) +
+  theme_slides +
+  theme(axis.text.y = element_blank(), panel.grid.major.y = element_blank())
+save_figure(cv_plot, "score_cv", height = 1.6)
+
+# 6. Scoring: yearly MSE under the two scores (Step 1 baseline regression) -----
+s1 <- readRDS(file.path(results_dir, "step1.rds"))
+yearly <- s1$cells |>
+  group_by(method, year) |>
+  summarise(`All start days` = sum(sse) / sum(n), `Day 15 only` = sum(sse15) / sum(n15),
+            .groups = "drop")
+noise_plot <- yearly |>
+  filter(method == "Baseline regression") |>
+  tidyr::pivot_longer(c(`All start days`, `Day 15 only`), names_to = "score", values_to = "mse") |>
+  ggplot(aes(year, mse, colour = score)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = c("All start days" = accent, "Day 15 only" = "#f47230"), name = NULL) +
+  scale_x_continuous(breaks = seq(2005, 2014, 3)) +
+  labs(x = NULL, y = "MSE in that year") +
+  theme_slides
+save_figure(noise_plot, "score_noise", width = 3.5, height = 3.0)
+
+# 7. Scoring: compare() pairs the two methods year by year ---------------------
+pair <- yearly |>
+  filter(method %in% c("15-day mean", "Baseline regression")) |>
+  select(method, year, mse = `All start days`)
+pair_gain <- pair |>
+  tidyr::pivot_wider(names_from = method, values_from = mse) |>
+  mutate(gain = `15-day mean` - `Baseline regression`)
+pair_left <- ggplot(pair, aes(year, mse, colour = method)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = c("15-day mean" = muted, "Baseline regression" = accent),
+                      name = NULL) +
+  scale_x_continuous(breaks = seq(2005, 2014, 3)) +
+  scale_y_continuous(limits = c(45, 75)) +
+  labs(x = NULL, y = "MSE in that year", subtitle = "1. Score each year") +
+  theme_slides
+pair_right <- ggplot(pair_gain, aes(year, gain)) +
+  geom_col(fill = accent, width = 0.6) +
+  geom_hline(yintercept = mean(pair_gain$gain), colour = ink, linewidth = 0.5, linetype = "dashed") +
+  annotate("text", x = 2014.6, y = mean(pair_gain$gain) + 1.3,
+           label = sprintf("mean %.1f", mean(pair_gain$gain)), hjust = 1, size = 3.4, colour = ink) +
+  scale_x_continuous(breaks = seq(2005, 2014, 3)) +
+  scale_y_continuous(limits = c(0, 15)) +
+  labs(x = NULL, y = "Gain (lower MSE)", subtitle = "2. Gain in each year") +
+  theme_slides
+save_figure(patchwork::wrap_plots(pair_left, pair_right, nrow = 1), "score_compare", height = 2.8)
 
 cat("Figures saved in figures/\n")
