@@ -1,0 +1,11 @@
+# Rendered output (rebuilt by rendering the .qmd files)
+*.html
+*_files/
+
+# Large intermediate files (rebuilt by R/step5.R and R/step7_weather.R); the other results/*.rds files are small
+results/step5_forecasts.rds
+results/step7_weather_forecasts.rds
+
+# Local clutter
+.Rhistory
+.DS_Store
