@@ -326,4 +326,48 @@ step2_resid_plot <- s2$resid |>
   theme_slides
 save_figure(step2_resid_plot, "step2_residuals", height = 2.5)
 
+# 13. Step 3: what "departure from normal" means (pressure at DEN, 2010) -------
+den <- weather_clean |>
+  filter(airport == "DEN") |>
+  mutate(d = as.integer(format(date, "%j")))
+den_fit <- lm(Mean.Sea.Level.PressureIn ~ sin(omega * d) + cos(omega * d) +
+                sin(2 * omega * d) + cos(2 * omega * d), data = den, na.action = na.exclude)
+den <- mutate(den, normal = predict(den_fit, newdata = den),
+              departure = Mean.Sea.Level.PressureIn - normal) |>
+  filter(format(date, "%Y") == "2010")
+departure_top <- ggplot(den, aes(date)) +
+  geom_point(aes(y = Mean.Sea.Level.PressureIn), colour = "#c8c8c8", size = 0.7) +
+  geom_line(aes(y = normal), colour = accent, linewidth = 1) +
+  scale_x_date(date_breaks = "3 months", date_labels = "%b") +
+  labs(x = NULL, y = "Pressure (inHg)",
+       subtitle = "Denver 2010: pressure (dots), normal (line)") +
+  theme_slides
+departure_bottom <- ggplot(den, aes(date, departure)) +
+  geom_hline(yintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_col(fill = accent, width = 1) +
+  scale_x_date(date_breaks = "3 months", date_labels = "%b") +
+  labs(x = NULL, y = "Departure", subtitle = "Departure = value - normal") +
+  theme_slides
+save_figure(patchwork::wrap_plots(departure_top, departure_bottom, ncol = 1), "step3_departure",
+            width = 4.4, height = 3.6)
+
+# 14. Step 3: gain of each block (+-2 SE) ---------------------------------------
+s3 <- readRDS(file.path(results_dir, "step3.rds"))
+block_labels <- c(A = "A. Other temp. types", B = "B. Pressure", C = "C. Dew point, humidity",
+                  D = "D. Wind", E = "E. Sky, rain, events", F1 = "F1. Day before",
+                  F2 = "F2. Days 2-14 (average)")
+step3_gain <- s3$results |>
+  mutate(label = factor(block_labels[block], levels = rev(block_labels)),
+         kept = if_else(decision == "keep new terms", "Kept (gain > 2 SE)", "Tie: not kept"))
+step3_gain_plot <- ggplot(step3_gain, aes(gain, label, colour = kept)) +
+  geom_vline(xintercept = 0, colour = ink2, linewidth = 0.4) +
+  geom_errorbar(aes(xmin = gain - 2 * se, xmax = gain + 2 * se), orientation = "y",
+                width = 0.25, linewidth = 0.7) +
+  geom_point(size = 2.6) +
+  scale_colour_manual(values = c("Kept (gain > 2 SE)" = accent, "Tie: not kept" = muted), name = NULL) +
+  labs(x = "MSE gain over the model before it (°F², ± 2 SE)", y = NULL) +
+  theme_slides +
+  theme(panel.grid.major.y = element_blank(), axis.text.y = element_text(colour = ink))
+save_figure(step3_gain_plot, "step3_gain", width = 5.6, height = 2.9)
+
 cat("Figures saved in figures/\n")

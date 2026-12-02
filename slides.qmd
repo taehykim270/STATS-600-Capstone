@@ -38,6 +38,11 @@ r2      <- \(m, col) s2$results[[col]][s2$results$new == m]
 score2  <- score(s2$cells)
 mse2    <- \(m, col = "mse") fmt(score2[[col]][score2$method == m], 1)
 pshort  <- \(p) if (p < 1e-16) "$<10^{-16}$" else signif(p, 2)
+s3      <- readRDS(file.path(results_dir, "step3.rds"))
+r3      <- \(b, col) s3$results[[col]][s3$results$block == b]
+lead3   <- score(filter(s3$cells, method %in% c("M4", s3$step3_final)), lead)
+mse3l   <- \(m, h) fmt(lead3$mse[lead3$method == m & lead3$lead == h], 1)
+mse3    <- \(m, col = "mse") fmt(score(filter(s3$cells, method == m))[[col]], 1)
 ```
 
 # Data and cleaning
@@ -326,3 +331,60 @@ Add sine and cosine terms of the **target day's** day of the year $d$, with $\om
 
 -   With M4 the trend stays within about 1°F of zero at every airport. The small bumps at the ends of the year come partly from the smoothing.
 -   **What's left (MSE `r mse2("M4")`) is day-to-day weather.** Next (Step 3): other weather at the same airport.
+
+# Step 3: Other weather at the same airport
+
+## The inputs: weather at the target airport, in blocks
+
+Each block is added to the current model and **kept only if it passes our rule**. The order was fixed before looking at the results.
+
+\small
+
+| Block | Inputs on the start day |
+|-------|------------------------------------------------------------------------|
+| A | The other two temperature types (e.g. Max and Min when forecasting the Mean) |
+| B | Pressure, and its change from the day before |
+| C | Dew point and humidity |
+| D | Wind, as an east-west and a north-south part (speed × sine / cosine of the direction) |
+| E | Cloud cover, visibility, precipitation; rain, snow, fog and thunder flags |
+| F1 | The kept inputs on the **day before** the start day |
+| F2 | The kept inputs **averaged over days 2-14** before the start day |
+
+\normalsize
+
+-   F1 and F2 ask: how many days of these inputs are useful?
+-   A forecast with a missing input is dropped (`r fmt(100 * (s3$rows_before - s3$rows_after) / s3$rows_before)`%); M4 is refitted on the same forecasts, so every model is scored on the same set.
+
+## Inputs enter as departures from normal
+
+:::: {.columns}
+::: {.column width="52%"}
+![](figures/step3_departure.pdf)
+:::
+::: {.column width="48%"}
+-   Each input (except yes/no flags) enters as its **departure from that airport's usual value for that day of the year**.
+-   The usual value: a 2-harmonic seasonal curve per airport, as in Step 2.
+-   So an input says "higher or lower than usual here, today".
+-   In Step 3 this barely changes the forecasts (the model already has each airport's season). **It matters from Step 4 on**, when one airport's input is used for many targets.
+:::
+::::
+
+## Results
+
+![](figures/step3_gain.pdf){width=72%}
+
+-   **All five weather blocks pass, in 10 of 10 years. Pressure is by far the most useful** (`r fmt(r3("B", "gain"))`).
+-   **The day before helps a little; older days don't** (F2 is a tie).
+-   **The gain is mostly at short leads:** lead 1 `r mse3l("M4", 1)` → `r mse3l(s3$step3_final, 1)`, lead 5 `r mse3l("M4", 5)` → `r mse3l(s3$step3_final, 5)`.
+
+## Wald test vs cross-validation
+
+The two checks disagree twice, in opposite directions:
+
+-   **Moisture (C):** the Wald test is significant in only `r r3("C", "n_sig")` of 15 models (largest p = `r fmt(r3("C", "p_max"))`), but CV keeps it: it helps on average, in all 10 years, though only for some types and leads.
+-   **Older days (F2):** significant in `r r3("F2", "n_sig")` of 15 models, but no better forecasts (gain `r fmt(r3("F2", "gain"))` ± `r fmt(r3("F2", "se"))`).
+
+**A significant coefficient is not the same as a better forecast.** That's why cross-validation makes our decisions.
+
+-   **Step 3 model:** M4 + blocks A-E + the day before. MSE `r mse3("M4")` → `r mse3(s3$step3_final)` (day-15: `r mse3("M4", "mse_day15")` → `r mse3(s3$step3_final, "mse_day15")`).
+-   **Next (Step 4):** weather moves, so other airports may help at longer leads, where local weather adds little.
